@@ -271,6 +271,20 @@ def _backlog_lock_path(backlog_path: str) -> str:
     return os.path.join(parent, "backlog_io.lock")
 
 
+def _quarantine_corrupt_backlog(path: str) -> str:
+    stamp = time.time_ns()
+    corrupt_path = f"{path}.corrupt.{stamp}"
+    counter = 1
+    while os.path.exists(corrupt_path):
+        corrupt_path = f"{path}.corrupt.{stamp}.{counter}"
+        counter += 1
+    try:
+        os.replace(path, corrupt_path)
+    except OSError:
+        pass
+    return corrupt_path
+
+
 def _read_backlog_unlocked(path: str) -> list[dict[str, Any]]:
     if not os.path.exists(path):
         return []
@@ -281,18 +295,10 @@ def _read_backlog_unlocked(path: str) -> list[dict[str, Any]]:
     try:
         data = json.loads(raw)
     except ValueError as exc:
-        corrupt_path = f"{path}.corrupt.{int(time.time())}"
-        try:
-            os.replace(path, corrupt_path)
-        except OSError:
-            pass
+        corrupt_path = _quarantine_corrupt_backlog(path)
         raise ValueError(f"Corrupt backlog JSON quarantined to {corrupt_path}: {exc}") from exc
     if not isinstance(data, list):
-        corrupt_path = f"{path}.corrupt.{int(time.time())}"
-        try:
-            os.replace(path, corrupt_path)
-        except OSError:
-            pass
+        corrupt_path = _quarantine_corrupt_backlog(path)
         raise ValueError(f"Backlog JSON must be a list; quarantined to {corrupt_path}")
     return data
 
