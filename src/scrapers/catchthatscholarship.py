@@ -79,9 +79,20 @@ RESTRICTED_NON_EGYPT_ORIGINS = {
 }
 
 
+_SHORT_EUROPEAN_RE = re.compile(r"\b(?:eu|uk)\b")
+_US_OR_CANADA_RE = re.compile(r"\b(?:us|usa|u\.s\.|u\.s\.a\.|united states|canada)\b")
+
+
 def _is_european(country: str) -> bool:
     low = (country or "").strip().lower()
-    return any(loc in low for loc in EUROPEAN_LOCATIONS)
+    if _SHORT_EUROPEAN_RE.search(low):
+        return True
+    return any(loc in low for loc in EUROPEAN_LOCATIONS if loc not in ("eu", "uk"))
+
+
+def _is_us_or_canada(country: str) -> bool:
+    low = (country or "").strip().lower()
+    return bool(_US_OR_CANADA_RE.search(low))
 
 
 def _has_full_or_substantial_funding(amount: str, coverage: str = "") -> bool:
@@ -104,7 +115,9 @@ def _score_item(
     coverage: str = "",
 ) -> tuple[int, str, str]:
     norm_levels = [str(l).strip().lower() for l in (levels or [])]
+    norm_fields = [str(f).strip().lower() for f in (fields or [])]
     has_master_or_other = any(l in norm_levels for l in ("master", "other", "all"))
+    is_direct_entry_phd = ("phd" in norm_levels) and _is_us_or_canada(country)
     is_phd_only = ("phd" in norm_levels) and not has_master_or_other
 
     if is_phd_only and _is_european(country):
@@ -114,12 +127,16 @@ def _score_item(
             "PhD-only listing in Europe without Master's/other track (requires completed Master's degree).",
         )
 
-    science_eligible = ("Science" in fields) or ("*" in fields)
-    if science_eligible and _has_full_or_substantial_funding(amount, coverage) and has_master_or_other:
+    science_eligible = ("science" in norm_fields) or ("*" in norm_fields)
+    if (
+        science_eligible
+        and _has_full_or_substantial_funding(amount, coverage)
+        and (has_master_or_other or is_direct_entry_phd)
+    ):
         return (
             85,
             "Green",
-            "Science-eligible opportunity with full/substantial funding and Master's/flexible level.",
+            "Science-eligible opportunity with full/substantial funding and Master's/direct-entry PhD level.",
         )
 
     return (
@@ -218,11 +235,11 @@ def run() -> int:
     expired_skipped = 0
 
     for item in db:
-        fields = item.get("fields", [])
+        fields = [str(f).strip().lower() for f in (item.get("fields", []) or [])]
         coverage = str(item.get("coverage", "") or "").strip().lower()
         levels = [str(l).strip().lower() for l in item.get("levels", [])]
 
-        stem_match = any(f in fields for f in ("Science", "Engineering", "IT"))
+        stem_match = any(f in fields for f in ("science", "engineering", "it"))
         all_fields_funded = ("*" in fields) and (coverage in ("full", "stipend") or not coverage)
         if not stem_match and not all_fields_funded:
             continue
@@ -285,6 +302,8 @@ def run() -> int:
             country,
             coverage=coverage,
         )
+        if score < 50:
+            continue
 
         raw_fields = item.get("fields", [])
         display_fields = [item.get("fields_text") or "All Fields (STEM Eligible)"] if raw_fields == ["*"] else raw_fields

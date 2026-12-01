@@ -164,6 +164,10 @@ def run(argv=None) -> int:
             existing_links.add(canon_link)
         print(f"    + [NEW] {uni_name[:45]} | Fee: {fee} | Deadline: {deadline_display}")
 
+    if len(rows) > 1 and scraped_count == 0:
+        print("  [!] Table had data rows, but 0 university items parsed (column structure may have shifted).")
+        return 1
+
     added = queue_store.append_to_backlog(new_items) if new_items else 0
     print(
         f"\n[Step 5/5] Processed {scraped_count} universities ({expired_count} expired skipped). "

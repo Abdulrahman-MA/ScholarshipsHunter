@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 from typing import Any
 from bs4 import BeautifulSoup
@@ -18,6 +19,7 @@ SHARE_BASE_URL = "https://opportunitygenie.org/s/"
 UUID_RE = re.compile(r"\b([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\b")
 
 _CATALOG_CACHE: list[dict] | None = None
+_LAST_FETCH_FAILED: bool = False
 
 _TIER1_FIELD_TOKENS = (
     "physics",
@@ -154,26 +156,32 @@ def _normalize_catalog_payload(data: Any) -> list[dict]:
 
 
 def fetch_catalog(force_refresh: bool = False) -> list[dict]:
-    global _CATALOG_CACHE
+    global _CATALOG_CACHE, _LAST_FETCH_FAILED
     if not force_refresh and _CATALOG_CACHE is not None:
+        _LAST_FETCH_FAILED = False
         return _CATALOG_CACHE
     items: list[dict] = []
+    fetch_ok = False
     for _ in range(2):
         try:
             _, data = http_client.fetch_json(CATALOG_URL, timeout=25.0)
-            items = _normalize_catalog_payload(data)
-            if items:
+            if isinstance(data, (list, dict)):
+                items = _normalize_catalog_payload(data)
+                fetch_ok = True
                 break
         except Exception:
             try:
                 _, body, status = http_client.fetch_url(CATALOG_URL, timeout=25.0)
                 if status < 400 and body:
                     cleaned = body.lstrip("\ufeff").strip()
-                    items = _normalize_catalog_payload(json.loads(cleaned))
-                    if items:
+                    parsed = json.loads(cleaned)
+                    if isinstance(parsed, (list, dict)):
+                        items = _normalize_catalog_payload(parsed)
+                        fetch_ok = True
                         break
             except Exception:
                 items = []
+    _LAST_FETCH_FAILED = not fetch_ok
     if items:
         _CATALOG_CACHE = items
     return items
@@ -324,6 +332,17 @@ _LEVEL_PHD_RE = re.compile(r"\b(?:ph\.?d|d\.?phil|doctoral|doctorate)\b", re.IGN
 _LEVEL_UNDERGRAD_RE = re.compile(r"\b(?:undergraduate|bachelors?|high\s+school|secondary\s+school)\b", re.IGNORECASE)
 
 
+def _has_token(text: str, token: str) -> bool:
+    if not token or not text:
+        return False
+    tok = token.strip()
+    if not tok:
+        return False
+    if len(tok) <= 5 or "." in tok:
+        return bool(re.search(rf"(?<!\w){re.escape(tok)}(?!\w)", text))
+    return token in text
+
+
 def _is_level_eligible(level_text: str, country_text: str, field_text: str) -> bool:
     low = level_text.lower().strip()
     if not low:
@@ -336,8 +355,8 @@ def _is_level_eligible(level_text: str, country_text: str, field_text: str) -> b
     if has_phd and not has_master_or_research:
         country_low = country_text.lower()
         field_low = field_text.lower()
-        is_direct_country = any(c in country_low for c in _DIRECT_PHD_COUNTRIES)
-        is_all_fields = any(tok in field_low for tok in _ALL_FIELD_TOKENS)
+        is_direct_country = any(_has_token(country_low, c) for c in _DIRECT_PHD_COUNTRIES)
+        is_all_fields = any(_has_token(field_low, tok) for tok in _ALL_FIELD_TOKENS)
         return is_direct_country or is_all_fields
     return has_master_or_research or has_phd
 
@@ -345,8 +364,8 @@ def _is_level_eligible(level_text: str, country_text: str, field_text: str) -> b
 _EXCLUDED_TITLE_TOKENS = (
     "economics",
     "nursing",
-    "law ",
-    " llm",
+    "law",
+    "llm",
     "medicine",
     "medical",
     "mbbs",
@@ -367,7 +386,7 @@ _EXCLUDED_TITLE_TOKENS = (
     "finance",
     "public policy",
     "fashion",
-    "music ",
+    "music",
     "fine art",
 )
 
@@ -376,24 +395,23 @@ def _classify_field(field_text: str, title_text: str) -> str:
     field_low = field_text.lower()
     title_low = title_text.lower()
     combined = f"{field_low} {title_low}"
-    if any(tok in combined for tok in _TIER1_FIELD_TOKENS):
-        return "tier1"
-    if any(ex in title_low for ex in _EXCLUDED_TITLE_TOKENS):
+    if any(_has_token(title_low, ex) for ex in _EXCLUDED_TITLE_TOKENS):
         return "excluded"
-    is_all = any(tok == field_low.strip() or tok in field_low for tok in _ALL_FIELD_TOKENS)
+    if any(_has_token(combined, tok) for tok in _TIER1_FIELD_TOKENS):
+        return "tier1"
+    is_all = any(tok == field_low.strip() or _has_token(field_low, tok) for tok in _ALL_FIELD_TOKENS)
     if is_all:
         return "all_fields"
-    if any(tok in combined for tok in _STEM_FIELD_TOKENS):
-        if any(ex in field_low for ex in _EXCLUDED_FIELD_TOKENS) and not any(
-            k in field_low for k in ("physics", "math", "quantum", "computational", "data science", "stem", "natural science", "physical science")
+    if any(_has_token(combined, tok) for tok in _STEM_FIELD_TOKENS):
+        if any(_has_token(field_low, ex) for ex in _EXCLUDED_FIELD_TOKENS) and not any(
+            _has_token(field_low, k)
+            for k in ("physics", "math", "quantum", "computational", "data science", "stem", "natural science", "physical science")
         ):
             return "excluded"
         return "stem"
-    if any(ex in combined for ex in _EXCLUDED_FIELD_TOKENS):
+    if any(_has_token(combined, ex) for ex in _EXCLUDED_FIELD_TOKENS):
         return "excluded"
-    if not field_low:
-        return "ambiguous"
-    return "excluded"
+    return "ambiguous"
 
 
 def _is_fully_funded(funding_text: str) -> bool:
@@ -429,7 +447,7 @@ def _score_opportunity(field_kind: str, title_text: str, funding_text: str) -> t
         return 78, "Green", True
     if field_kind in ("tier1", "stem", "all_fields"):
         clear_funding = bool(funding_text.strip())
-        return 62, "Yellow", clear_funding or field_kind == "tier1"
+        return 62, "Yellow", clear_funding
     return 62, "Yellow", False
 
 
@@ -441,6 +459,7 @@ def _extract_fields_list(raw_field: str) -> list[str]:
 
 
 def run(argv: list[str] | None = None) -> int:
+    global _LAST_FETCH_FAILED
     parser = argparse.ArgumentParser(description="OpportunityGenie JSON Catalog Harvester")
     parser.add_argument("--limit", type=int, default=0, help="Maximum number of matched scholarships to process (0 = all)")
     parser.add_argument("--mode", choices=["direct", "queue"], default="direct", help="Direct Excel export or backlog queue")
@@ -448,10 +467,26 @@ def run(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     queue_store.init_db()
+    _LAST_FETCH_FAILED = False
     catalog = fetch_catalog()
     if not catalog:
+        if _LAST_FETCH_FAILED:
+            print("[OpportunityGenie] Catalog fetch failed.")
+            return 1
         print("[OpportunityGenie] Catalog fetch returned 0 records.")
         return 0
+
+    queued_links: set[str] = set()
+    for b_item in queue_store.load_backlog():
+        if not isinstance(b_item, dict):
+            continue
+        for k_field in ("link", "source_url", "official_link"):
+            val = str(b_item.get(k_field) or "").strip()
+            if val:
+                queued_links.add(val)
+                canon_val = http_client.canonicalize_url(val)
+                if canon_val:
+                    queued_links.add(canon_val)
 
     evaluated_opps: list[dict] = []
     queued_items: list[dict] = []
@@ -488,10 +523,15 @@ def run(argv: list[str] | None = None) -> int:
         if queue_store.is_processed_or_suppressed(dedupe_keys):
             continue
 
+        target_link = official_link or share_url
+        link_candidates = {k for k in (target_link, official_link, share_url) if k}
+        canon_candidates = {http_client.canonicalize_url(k) for k in link_candidates if k}
+        if (link_candidates | canon_candidates) & queued_links:
+            continue
+
         deadline_norm = dates.normalize_deadline(deadline_raw)
         formatted_details = _format_item_details(entry, share_url, official_link, deadline_norm)
-        target_link = official_link or share_url
-        score, category, is_clear_direct = _score_opportunity(field_kind, name, funding_text)
+        score, category, is_clear_direct = _score_opportunity(field_kind, name, funding_display)
 
         msg_dict = {
             "source": "OpportunityGenie",
@@ -507,6 +547,7 @@ def run(argv: list[str] | None = None) -> int:
 
         if args.mode == "queue" or not is_clear_direct or field_kind == "ambiguous":
             queued_items.append(msg_dict)
+            queued_links.update(link_candidates | canon_candidates)
         else:
             opp = OpportunityExtraction(
                 match_score=score,
@@ -537,12 +578,16 @@ def run(argv: list[str] | None = None) -> int:
             print("[OpportunityGenie] Export failed; processed_hashes NOT updated.")
             return 1
 
+    added = 0
     if queued_items:
         added = queue_store.append_to_backlog(queued_items)
         print(f"[OpportunityGenie] Queued {added} ambiguous/selected opportunities to backlog.")
-        if added > 0 and args.mode == "queue" and not args.no_eval:
-            import subprocess
-            subprocess.run([sys.executable, "src/main.py", "--mode", "backlog"])
+
+    if not args.no_eval and (added > 0 or (args.mode == "queue" and bool(queue_store.load_backlog()))):
+        print("[OpportunityGenie] Triggering AI Evaluation Pipeline (src/main.py --mode backlog)...")
+        eval_proc = subprocess.run([sys.executable, os.path.join(_SRC_DIR, "main.py"), "--mode", "backlog"])
+        if eval_proc.returncode != 0:
+            return eval_proc.returncode
 
     if not evaluated_opps and not queued_items:
         print("[OpportunityGenie] No new matching opportunities found.")

@@ -37,123 +37,182 @@ def run(argv=None) -> int:
 
     queue_store.init_db()
     new_items: list[dict] = []
+    all_pages_failed = False
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch_persistent_context(
-            user_data_dir=user_data_dir,
-            headless=False,
-            viewport={"width": 1280, "height": 800},
-            ignore_default_args=["--enable-automation"],
-            args=["--disable-blink-features=AutomationControlled"],
-        )
-        try:
-            page = browser.new_page()
-            from playwright_stealth import Stealth
-
-            Stealth().apply_stealth_sync(page)
-
-            all_links: list[str] = []
-            for current_page in range(1, args.pages + 1):
-                if current_page == 1:
-                    search_url = (
-                        "https://www.profellow.com/fellowship/?_type=professional-fellowships%2Cmasters-programs&_discipline=science"
-                    )
-                else:
-                    search_url = (
-                        f"https://www.profellow.com/fellowship/?_type=professional-fellowships%2Cmasters-programs&_discipline=science&_paged={current_page}"
-                    )
-
-                print(f"\n[Step 2/5] [Page {current_page}/{args.pages}] Navigating to: {search_url}")
-                try:
-                    page.goto(search_url, wait_until="domcontentloaded", timeout=45000)
-                except Exception as exc:
-                    print(f"  [!] Navigation note: {exc}")
-
-                print("  -> Waiting 7 seconds for dynamic listing cards to render...")
-                time.sleep(7)
-
-                page_title = page.title()
-                if "Attention Required" in page_title or "Cloudflare" in page_title or "Just a moment" in page_title:
-                    print("  [!] Anti-bot / Cloudflare verification page encountered; skipping automated extraction.")
-                    continue
-
-                links = page.evaluate(
-                    """() => {
-                        const anchors = Array.from(document.querySelectorAll('a'));
-                        return anchors
-                            .map(a => a.href)
-                            .filter(href => href && href.includes('/fellowship/') && !href.includes('?_type=') && !href.includes('\\x23'));
-                    }"""
-                )
-                unique_page_links = list(dict.fromkeys(links))
-                print(f"  -> Found {len(unique_page_links)} links on page {current_page}.")
-                all_links.extend(unique_page_links)
-
-            unique_links = list(dict.fromkeys(all_links))
-            print(f"\n[Step 3/5] Discovered {len(unique_links)} unique fellowship opportunity URLs across {args.pages} page(s).")
-
-            existing_backlog = queue_store.load_backlog()
-            backlog_links = {
-                http_client.canonicalize_url(m.get("link", ""))
-                for m in existing_backlog
-                if m.get("link")
-            }
-            existing_texts = {m.get("text", "") for m in existing_backlog}
-
-            print("\n[Step 4/5] Cross-referencing against SQLite and local backlog queue...")
-            new_links: list[str] = []
-            for link in unique_links:
-                clean_l = link.strip()
-                canon_l = http_client.canonicalize_url(clean_l)
-                if queue_store.is_processed_or_suppressed([clean_l, canon_l]):
-                    continue
-                if canon_l in backlog_links:
-                    continue
-                new_links.append(clean_l)
-                backlog_links.add(canon_l)
-
-            print(
-                f"  -> Found {len(new_links)} BRAND NEW fellowships to deeply scrape "
-                f"({len(unique_links) - len(new_links)} already processed/queued)."
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch_persistent_context(
+                user_data_dir=user_data_dir,
+                headless=False,
+                viewport={"width": 1280, "height": 800},
+                ignore_default_args=["--enable-automation"],
+                args=["--disable-blink-features=AutomationControlled"],
             )
+            page = None
+            try:
+                page = browser.new_page()
+                from playwright_stealth import Stealth
 
-            if new_links:
-                print(f"\n[Step 5/5] Deep-scraping {len(new_links)} new opportunities into backlog queue...")
-                for idx, link in enumerate(new_links):
-                    print(f"  [{idx + 1}/{len(new_links)}] Extracting: {link}")
+                Stealth().apply_stealth_sync(page)
+
+                all_links: list[str] = []
+                failed_pages = 0
+                for current_page in range(1, args.pages + 1):
+                    if current_page == 1:
+                        search_url = (
+                            "https://www.profellow.com/fellowship/?_type=professional-fellowships%2Cmasters-programs&_discipline=science"
+                        )
+                    else:
+                        search_url = (
+                            f"https://www.profellow.com/fellowship/?_type=professional-fellowships%2Cmasters-programs&_discipline=science&_paged={current_page}"
+                        )
+
+                    print(f"\n[Step 2/5] [Page {current_page}/{args.pages}] Navigating to: {search_url}")
+                    nav_failed = False
+                    resp = None
                     try:
-                        page.goto(link, wait_until="domcontentloaded", timeout=30000)
-                        time.sleep(3)
-                        body_text = page.locator("body").inner_text()
+                        resp = page.goto(search_url, wait_until="domcontentloaded", timeout=45000)
                     except Exception as exc:
-                        print(f"    [!] Failed to extract page body: {exc}")
+                        print(f"  [!] Navigation note: {exc}")
+                        nav_failed = True
+                    if resp is not None and resp.status >= 400:
+                        nav_failed = True
+
+                    print("  -> Waiting 7 seconds for dynamic listing cards to render...")
+                    time.sleep(7)
+
+                    try:
+                        page_title = page.title()
+                    except Exception as exc:
+                        print(f"  [!] Failed to read page title: {exc}")
+                        failed_pages += 1
                         continue
 
-                    if not body_text or len(body_text.strip()) < 50:
-                        print("    [!] Page body empty or blocked. Skipping.")
+                    if "Attention Required" in page_title or "Cloudflare" in page_title or "Just a moment" in page_title:
+                        print("  [!] Anti-bot / Cloudflare verification page encountered; skipping automated extraction.")
+                        failed_pages += 1
                         continue
 
-                    text_to_eval = f"Source URL: {link}\n\nFull Webpage Content:\n{body_text[:12000]}"
-                    if text_to_eval not in existing_texts:
-                        title = link.rstrip("/").split("/")[-1].replace("-", " ").title()
-                        msg_dict = {
-                            "source": "ProFellow",
-                            "link": link,
-                            "title": title,
-                            "text": text_to_eval,
-                            "scraped_date": dates.normalize_scraped_date(None),
-                        }
-                        new_items.append(msg_dict)
-                        existing_texts.add(text_to_eval)
-                        print(f"    + Prepared for AI backlog queue: {link}")
-            else:
-                print("\n[Step 5/5] No new fellowships to deep-scrape.")
-        finally:
-            browser.close()
+                    try:
+                        links = page.evaluate(
+                            """() => {
+                                const anchors = Array.from(document.querySelectorAll('a'));
+                                return anchors
+                                    .map(a => a.href)
+                                    .filter(href => href && href.includes('/fellowship/') && !href.includes('?_type=') && !href.includes('\\x23'));
+                            }"""
+                        )
+                    except Exception as exc:
+                        print(f"  [!] Failed to extract links on page {current_page}: {exc}")
+                        failed_pages += 1
+                        continue
 
-    if new_items:
-        added = queue_store.append_to_backlog(new_items)
-        print(f"\nSuccessfully queued {added} brand-new ProFellow opportunities atomically.")
+                    unique_page_links = list(dict.fromkeys(links))
+                    if nav_failed and not unique_page_links:
+                        failed_pages += 1
+                    print(f"  -> Found {len(unique_page_links)} links on page {current_page}.")
+                    all_links.extend(unique_page_links)
+
+                unique_links = list(dict.fromkeys(all_links))
+                print(
+                    f"\n[Step 3/5] Discovered {len(unique_links)} unique fellowship opportunity URLs across {args.pages} page(s)."
+                )
+
+                if args.pages > 0 and failed_pages >= args.pages and not unique_links:
+                    print("\n[!] Every search page failed or hit anti-bot verification with 0 links discovered.")
+                    all_pages_failed = True
+                else:
+                    existing_backlog = queue_store.load_backlog()
+                    backlog_links = {
+                        http_client.canonicalize_url(m.get("link", ""))
+                        for m in existing_backlog
+                        if m.get("link")
+                    }
+                    existing_texts = {m.get("text", "") for m in existing_backlog}
+
+                    print("\n[Step 4/5] Cross-referencing against SQLite and local backlog queue...")
+                    new_links: list[str] = []
+                    for link in unique_links:
+                        clean_l = link.strip()
+                        canon_l = http_client.canonicalize_url(clean_l)
+                        if queue_store.is_processed_or_suppressed([clean_l, canon_l]):
+                            continue
+                        if canon_l in backlog_links:
+                            continue
+                        new_links.append(clean_l)
+                        backlog_links.add(canon_l)
+
+                    print(
+                        f"  -> Found {len(new_links)} BRAND NEW fellowships to deeply scrape "
+                        f"({len(unique_links) - len(new_links)} already processed/queued)."
+                    )
+
+                    if new_links:
+                        print(f"\n[Step 5/5] Deep-scraping {len(new_links)} new opportunities into backlog queue...")
+                        for idx, link in enumerate(new_links):
+                            print(f"  [{idx + 1}/{len(new_links)}] Extracting: {link}")
+                            try:
+                                page.goto(link, wait_until="domcontentloaded", timeout=30000)
+                                time.sleep(3)
+                                detail_title = page.title()
+                                if (
+                                    "Attention Required" in detail_title
+                                    or "Cloudflare" in detail_title
+                                    or "Just a moment" in detail_title
+                                ):
+                                    print("    [!] Anti-bot / Cloudflare verification page on detail URL. Skipping.")
+                                    continue
+                                extracted = http_client.extract_article_content_and_links(page.content(), page.url)
+                                body_text = (extracted.get("text") or "").strip()
+                                if len(body_text) < 100:
+                                    body_text = page.locator("body").inner_text()
+                            except Exception as exc:
+                                print(f"    [!] Failed to extract page body: {exc}")
+                                continue
+
+                            if not body_text or len(body_text.strip()) < 50:
+                                print("    [!] Page body empty or blocked. Skipping.")
+                                continue
+
+                            text_to_eval = f"Source URL: {link}\n\nFull Webpage Content:\n{body_text[:12000]}"
+                            if text_to_eval not in existing_texts:
+                                slug_title = link.rstrip("/").split("/")[-1].replace("-", " ").title()
+                                title = (extracted.get("title") or "").strip() or slug_title
+                                official_links = extracted.get("official_links") or []
+                                official_link = next(
+                                    (ol for ol in official_links if "profellow.com" not in ol.lower()),
+                                    "",
+                                )
+                                msg_dict = {
+                                    "source": "ProFellow",
+                                    "link": link,
+                                    "official_link": official_link,
+                                    "title": title,
+                                    "text": text_to_eval,
+                                    "scraped_date": dates.normalize_scraped_date(None),
+                                }
+                                new_items.append(msg_dict)
+                                existing_texts.add(text_to_eval)
+                                print(f"    + Prepared for AI backlog queue: {link}")
+                    else:
+                        print("\n[Step 5/5] No new fellowships to deep-scrape.")
+            finally:
+                if page is not None:
+                    try:
+                        page.close()
+                    except Exception:
+                        pass
+                try:
+                    browser.close()
+                except Exception as exc:
+                    print(f"  [!] Warning closing browser: {exc}")
+    finally:
+        if new_items:
+            added = queue_store.append_to_backlog(new_items)
+            print(f"\nSuccessfully queued {added} brand-new ProFellow opportunities atomically.")
+
+    if all_pages_failed:
+        return 1
 
     print("\n" + "=" * 60)
     print(" ProFellow Pipeline Scrape Finished ")

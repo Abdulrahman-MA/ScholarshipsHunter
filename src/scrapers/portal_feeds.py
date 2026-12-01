@@ -230,7 +230,12 @@ def _fetch_and_build_article(
     return msg, extracted
 
 
-def harvest_rss_portal(portal: dict, max_items: int, seen_urls: set[str]) -> list[dict]:
+def harvest_rss_portal(
+    portal: dict,
+    max_items: int,
+    seen_urls: set[str],
+    stats: dict[str, int] | None = None,
+) -> list[dict]:
     rss_url = portal.get("rss") or f"{portal['base_url'].rstrip('/')}/feed/"
     source_name = portal.get("name", portal.get("key", "RSS Portal"))
     results: list[dict] = []
@@ -238,11 +243,17 @@ def harvest_rss_portal(portal: dict, max_items: int, seen_urls: set[str]) -> lis
         _, xml_text, status = http_client.fetch_url(rss_url, timeout=20.0)
     except Exception as exc:
         print(f"  [!] RSS fetch failed for {source_name}: {exc}")
+        if stats is not None:
+            stats["failed"] += 1
         return results
     if status >= 400 or not xml_text:
         print(f"  [!] RSS returned HTTP {status} for {source_name}")
+        if stats is not None:
+            stats["failed"] += 1
         return results
 
+    if stats is not None:
+        stats["succeeded"] += 1
     rss_items = parse_rss_items(xml_text)
     print(f"  -> RSS fallback parsed {len(rss_items)} item(s) from {rss_url}")
     for entry in rss_items[:max_items]:
@@ -280,13 +291,20 @@ def harvest_rss_portal(portal: dict, max_items: int, seen_urls: set[str]) -> lis
     return results
 
 
-def harvest_wp_rest_portal(portal: dict, pages: int, per_page: int, seen_urls: set[str]) -> list[dict]:
+def harvest_wp_rest_portal(
+    portal: dict,
+    pages: int,
+    per_page: int,
+    seen_urls: set[str],
+    stats: dict[str, int] | None = None,
+) -> list[dict]:
     base_url = portal["base_url"].rstrip("/")
     source_name = portal.get("name", portal.get("key", "WP Portal"))
     categories = portal.get("categories", "").strip()
     exclude_cats = portal.get("exclude_categories", "").strip()
     results: list[dict] = []
     used_fallback = False
+    page1_ok = False
 
     for page_num in range(1, pages + 1):
         params = [f"per_page={per_page}", f"page={page_num}"]
@@ -323,6 +341,8 @@ def harvest_wp_rest_portal(portal: dict, pages: int, per_page: int, seen_urls: s
             if page_num == 1:
                 used_fallback = True
             break
+        if page_num == 1:
+            page1_ok = True
         if not posts:
             break
 
@@ -362,7 +382,12 @@ def harvest_wp_rest_portal(portal: dict, pages: int, per_page: int, seen_urls: s
                 results.append(msg)
 
     if used_fallback:
-        return harvest_rss_portal(portal, max_items=pages * per_page, seen_urls=seen_urls)
+        return harvest_rss_portal(portal, max_items=pages * per_page, seen_urls=seen_urls, stats=stats)
+    if stats is not None:
+        if page1_ok:
+            stats["succeeded"] += 1
+        else:
+            stats["failed"] += 1
     return results
 
 
@@ -378,7 +403,12 @@ def _matches_url_filter(url: str, url_filters: list[str]) -> bool:
     return False
 
 
-def harvest_sitemap_portal(portal: dict, max_sitemap_urls: int, seen_urls: set[str]) -> list[dict]:
+def harvest_sitemap_portal(
+    portal: dict,
+    max_sitemap_urls: int,
+    seen_urls: set[str],
+    stats: dict[str, int] | None = None,
+) -> list[dict]:
     base_url = portal["base_url"].rstrip("/")
     source_name = portal.get("name", portal.get("key", "Sitemap Portal"))
     sitemap_url = portal.get("sitemap") or f"{base_url}/sitemap.xml"
@@ -386,11 +416,15 @@ def harvest_sitemap_portal(portal: dict, max_sitemap_urls: int, seen_urls: set[s
     section_paths = list(portal.get("section_paths") or [])
 
     candidates: dict[str, str] = {}
+    root_ok = False
+    section_ok = False
     try:
         _, root_xml, status = http_client.fetch_url(sitemap_url, timeout=20.0)
         if status < 400 and root_xml:
             kind, entries = parse_sitemap_xml(root_xml)
             if kind == "sitemapindex":
+                if not entries:
+                    root_ok = True
                 sub_maps = sorted(
                     entries,
                     key=lambda item: ("blog" in item[0].lower(), item[1]),
@@ -403,6 +437,7 @@ def harvest_sitemap_portal(portal: dict, max_sitemap_urls: int, seen_urls: set[s
                         continue
                     if sub_status >= 400 or not sub_xml:
                         continue
+                    root_ok = True
                     sub_kind, sub_entries = parse_sitemap_xml(sub_xml)
                     if sub_kind == "urlset":
                         for loc, lastmod in sub_entries:
@@ -411,6 +446,7 @@ def harvest_sitemap_portal(portal: dict, max_sitemap_urls: int, seen_urls: set[s
                                 if canon not in candidates or lastmod > candidates[canon]:
                                     candidates[canon] = lastmod
             else:
+                root_ok = True
                 for loc, lastmod in entries:
                     if _matches_url_filter(loc, url_filters):
                         canon = http_client.canonicalize_url(loc)
@@ -427,11 +463,18 @@ def harvest_sitemap_portal(portal: dict, max_sitemap_urls: int, seen_urls: set[s
             continue
         if sec_status >= 400 or not sec_html:
             continue
+        section_ok = True
         sec_extracted = http_client.extract_article_content_and_links(sec_html, final_sec or sec_url)
         for internal_link in sec_extracted.get("internal_scholarship_links", []):
             if _matches_url_filter(internal_link, url_filters):
                 canon = http_client.canonicalize_url(internal_link)
                 candidates.setdefault(canon, "")
+
+    if stats is not None:
+        if root_ok or section_ok:
+            stats["succeeded"] += 1
+        else:
+            stats["failed"] += 1
 
     ordered_urls = [
         loc
@@ -456,6 +499,7 @@ def harvest_seed_url(
     max_fanout: int = 15,
     source_name: str | None = None,
     seen_urls: set[str] | None = None,
+    stats: dict[str, int] | None = None,
 ) -> list[dict]:
     if seen_urls is None:
         seen_urls = set()
@@ -466,36 +510,67 @@ def harvest_seed_url(
     results: list[dict] = []
 
     if "opportunitygenie.org/s/" in raw_seed.lower():
+        if raw_seed in seen_urls or http_client.canonicalize_url(raw_seed) in seen_urls:
+            if stats is not None:
+                stats["succeeded"] += 1
+            return results
         resolved = opportunitygenie.resolve_opportunitygenie_uuid(raw_seed)
-        if resolved and not dates.is_deadline_expired(resolved.get("deadline", "")):
+        if resolved is None:
+            if stats is not None:
+                stats["failed"] += 1
+            return results
+        if stats is not None:
+            stats["succeeded"] += 1
+        if not dates.is_deadline_expired(resolved.get("deadline", "")):
             keys = [raw_seed, resolved.get("link", ""), resolved.get("source_url", "")]
             if not queue_store.is_processed_or_suppressed(keys):
                 canon = http_client.canonicalize_url(resolved.get("link") or raw_seed)
-                seen_urls.add(canon)
-                resolved["extra_hashes"] = list(dict.fromkeys([k for k in keys if k] + resolved.get("extra_hashes", [])))
-                results.append(resolved)
+                if canon not in seen_urls:
+                    seen_urls.add(canon)
+                    resolved["extra_hashes"] = list(dict.fromkeys([k for k in keys if k] + resolved.get("extra_hashes", [])))
+                    results.append(resolved)
         return results
 
     try:
         final_url, body, status = http_client.fetch_url(raw_seed, timeout=20.0)
     except Exception as exc:
         print(f"  [!] Failed to fetch seed URL {raw_seed}: {exc}")
+        if stats is not None:
+            stats["failed"] += 1
         return results
 
     if status >= 400 or not body:
         print(f"  [!] Seed URL returned HTTP {status}: {raw_seed}")
+        if stats is not None:
+            stats["failed"] += 1
         return results
 
     canon_final = http_client.canonicalize_url(final_url or raw_seed)
     if "opportunitygenie.org/s/" in canon_final.lower():
+        if canon_final in seen_urls:
+            if stats is not None:
+                stats["succeeded"] += 1
+            return results
         resolved = opportunitygenie.resolve_opportunitygenie_uuid(canon_final)
-        if resolved and not dates.is_deadline_expired(resolved.get("deadline", "")):
+        if resolved is None:
+            if stats is not None:
+                stats["failed"] += 1
+            return results
+        if stats is not None:
+            stats["succeeded"] += 1
+        if not dates.is_deadline_expired(resolved.get("deadline", "")):
             keys = [raw_seed, final_url, canon_final, resolved.get("link", ""), resolved.get("source_url", "")]
             if not queue_store.is_processed_or_suppressed(keys):
-                seen_urls.add(canon_final)
-                resolved["extra_hashes"] = list(dict.fromkeys([k for k in keys if k] + resolved.get("extra_hashes", [])))
-                results.append(resolved)
+                canon_resolved = http_client.canonicalize_url(resolved.get("link") or canon_final)
+                if canon_resolved not in seen_urls:
+                    seen_urls.add(canon_resolved)
+                    seen_urls.add(canon_final)
+                    resolved["extra_hashes"] = list(dict.fromkeys([k for k in keys if k] + resolved.get("extra_hashes", [])))
+                    results.append(resolved)
         return results
+
+    if stats is not None:
+        stats["succeeded"] += 1
 
     resolved_source = source_name or _infer_source_name(canon_final, portals)
     extracted = http_client.extract_article_content_and_links(body, canon_final)
@@ -566,10 +641,21 @@ def run(argv: list[str] | None = None) -> int:
 
     portals = portal_sources.load_portals()
     seen_urls: set[str] = set()
+    for b_item in queue_store.load_backlog():
+        if not isinstance(b_item, dict):
+            continue
+        raw_b_link = str(b_item.get("link") or "").strip()
+        if raw_b_link:
+            seen_urls.add(raw_b_link)
+            canon_b = http_client.canonicalize_url(raw_b_link)
+            if canon_b:
+                seen_urls.add(canon_b)
+
     harvested_items: list[dict] = []
+    stats: dict[str, int] = {"succeeded": 0, "failed": 0}
 
     portal_arg = args.portal
-    if portal_arg is None and not args.seed_url:
+    if portal_arg is None and not args.seed_url and not args.include_seeds:
         portal_arg = "all"
 
     if portal_arg:
@@ -582,15 +668,16 @@ def run(argv: list[str] | None = None) -> int:
             cfg = portals.get(key)
             if not cfg:
                 print(f"[!] Unknown portal key '{key}', skipping.")
+                stats["failed"] += 1
                 continue
             mode = cfg.get("mode", "wp_rest")
             print(f"[PortalFeeds] Harvesting {cfg.get('name', key)} ({mode})...")
             if mode == "wp_rest":
-                harvested_items.extend(harvest_wp_rest_portal(cfg, pages, per_page, seen_urls))
+                harvested_items.extend(harvest_wp_rest_portal(cfg, pages, per_page, seen_urls, stats=stats))
             elif mode == "sitemap_xml":
-                harvested_items.extend(harvest_sitemap_portal(cfg, max_sitemap_urls, seen_urls))
+                harvested_items.extend(harvest_sitemap_portal(cfg, max_sitemap_urls, seen_urls, stats=stats))
             else:
-                rss_items = harvest_rss_portal(cfg, max_items=pages * per_page, seen_urls=seen_urls)
+                rss_items = harvest_rss_portal(cfg, max_items=pages * per_page, seen_urls=seen_urls, stats=stats)
                 harvested_items.extend(rss_items)
 
     seed_targets: list[str] = []
@@ -603,14 +690,19 @@ def run(argv: list[str] | None = None) -> int:
 
     for seed in seed_targets:
         print(f"[PortalFeeds] Harvesting seed URL: {seed}")
-        harvested_items.extend(harvest_seed_url(seed, max_fanout=15, seen_urls=seen_urls))
+        harvested_items.extend(harvest_seed_url(seed, max_fanout=15, seen_urls=seen_urls, stats=stats))
 
     added = queue_store.append_to_backlog(harvested_items) if harvested_items else 0
     print(f"[PortalFeeds] Harvested {len(harvested_items)} candidate(s); queued {added} new item(s) to backlog.")
 
-    if not args.no_eval and added > 0:
+    if not args.no_eval and (added > 0 or bool(queue_store.load_backlog())):
         print("[PortalFeeds] Triggering AI Evaluation Pipeline (src/main.py --mode backlog)...")
-        subprocess.run([sys.executable, "src/main.py", "--mode", "backlog"])
+        eval_proc = subprocess.run([sys.executable, os.path.join(_SRC_DIR, "main.py"), "--mode", "backlog"])
+        if eval_proc.returncode != 0:
+            return eval_proc.returncode
+
+    if stats["failed"] > 0 and stats["succeeded"] == 0:
+        return 1
 
     return 0
 

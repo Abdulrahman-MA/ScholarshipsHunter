@@ -96,11 +96,23 @@ def run() -> int:
         opportunity_title = f"{specialty} at {school}"
         acceptance = str(row["Acceptance"]).strip() if not pd.isna(row["Acceptance"]) else "N/A"
 
-        raw_deadline = "" if pd.isna(row["Deadline_Fall"]) else str(row["Deadline_Fall"]).strip()
-        deadline = dates.normalize_deadline(raw_deadline, prefer_month_first=True)
-        if dates.is_deadline_expired(deadline):
+        raw_fall = "" if pd.isna(row["Deadline_Fall"]) else str(row["Deadline_Fall"]).strip()
+        fall_deadline = dates.normalize_deadline(raw_fall, prefer_month_first=True)
+        fall_expired = dates.is_deadline_expired(fall_deadline)
+
+        raw_spring = "" if pd.isna(row["Deadline_Spring"]) else str(row["Deadline_Spring"]).strip()
+        spring_deadline = dates.normalize_deadline(raw_spring, prefer_month_first=True)
+        spring_expired = dates.is_deadline_expired(spring_deadline)
+
+        if not fall_expired and fall_deadline != "Unspecified":
+            deadline = fall_deadline
+        elif not spring_expired and spring_deadline != "Unspecified":
+            deadline = spring_deadline
+        elif fall_expired or spring_expired:
             expired_count += 1
             continue
+        else:
+            deadline = "Unspecified"
 
         raw_link = "" if pd.isna(row["Link"]) else str(row["Link"]).strip()
         has_real_link = raw_link.startswith(("http://", "https://"))
@@ -110,8 +122,8 @@ def run() -> int:
             else f"https://www.google.com/search?q={school.replace(' ', '+')}+{specialty.replace(' ', '+')}+physics"
         )
 
-        phd_type = str(row["PhD_Type"])
-        ms_type = str(row["Master_Type"])
+        phd_type = "" if pd.isna(row["PhD_Type"]) else str(row["PhD_Type"])
+        ms_type = "" if pd.isna(row["Master_Type"]) else str(row["Master_Type"])
 
         types = []
         if any(w in phd_type for w in ["Both", "Theoretical", "Experimental"]):
@@ -128,14 +140,26 @@ def run() -> int:
             skipped_count += 1
             continue
 
-        if "Master" in types:
+        has_phd = "PhD" in types
+        has_master = "Master" in types
+        if has_phd:
             score = 85
             category = "Green"
-            track_note = "Master's track available (or combined MSc/PhD) in physics specialty."
-        else:
-            score = 82
+            funding_status = "Usually Full Tuition Waiver + Teaching/Research Assistantship (TA/RA)"
+            if has_master:
+                track_note = "Master's and PhD tracks available (or combined MSc/PhD) in physics specialty."
+            else:
+                track_note = "US physics PhD program (direct entry from B.Sc. typically eligible with TA/RA funding)."
+        elif has_master:
+            score = 78
             category = "Green"
-            track_note = "US physics PhD program (direct entry from B.Sc. typically eligible with TA/RA funding)."
+            funding_status = "Check department funding (MSc TA/RA varies)"
+            track_note = "Terminal/Master's-only physics track in specialty; verify department TA/RA availability."
+        else:
+            score = 78
+            category = "Green"
+            funding_status = "Check department funding (MSc TA/RA varies)"
+            track_note = "Graduate physics program (track unspecified in directory); verify MSc/PhD TA/RA funding."
 
         opp = OpportunityExtraction(
             match_score=score,
@@ -144,7 +168,7 @@ def run() -> int:
             opportunity_type=type_str,
             institution_or_country=school,
             deadline=deadline,
-            funding_status="Usually Full Tuition Waiver + Teaching/Research Assistantship (TA/RA)",
+            funding_status=funding_status,
             fields_of_study=[specialty],
             application_link=link,
             reasoning=f"{track_note} Acceptance Rate: {acceptance}. Department: {dept}.",
