@@ -19,6 +19,8 @@
   var oppSeq = 0;
   var srcSig = null;
   var logCursor = 0;
+  var logsBusy = false;
+  var statusBusy = false;
   var running = [];
   var runName = '';
   var runPid = null;
@@ -72,33 +74,60 @@
     window.addEventListener('pywebviewready', function () { cb(); }, { once: true });
   }
 
-  function call(name) {
-    var args = Array.prototype.slice.call(arguments, 1);
+  function callRaw(opts, name, args) {
+    var targetView = (opts && opts.view) || currentView;
+    var transient = !!(opts && opts.transient);
     return Promise.resolve().then(function () {
       var api = window.pywebview.api;
       return api[name].apply(api, args);
     }).then(function (res) {
       if (res && typeof res === 'object' && !Array.isArray(res) && res.error) {
-        showError(res.error);
+        showError(res.error, targetView, transient);
         return null;
+      }
+      if (transient) {
+        clearTransientError(targetView);
+        if (currentView !== targetView) clearTransientError(currentView);
       }
       return res;
     }).catch(function (e) {
-      showError((e && e.message) || String(e));
+      showError((e && e.message) || String(e), targetView, transient);
       return null;
     });
   }
 
-  function showError(msg) {
-    var el = $('err-' + currentView);
+  function call(name) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    return callRaw({ view: currentView }, name, args);
+  }
+
+  function callFor(view, name) {
+    var args = Array.prototype.slice.call(arguments, 2);
+    return callRaw({ view: view }, name, args);
+  }
+
+  function showError(msg, targetView, transient) {
+    var view = targetView || currentView;
+    if (targetView && targetView !== currentView) return;
+    var el = $('err-' + view);
     if (!el) return;
     el.textContent = String(msg);
+    el.dataset.transient = transient ? '1' : '';
     el.hidden = false;
   }
 
   function clearError(view) {
     var el = $('err-' + (view || currentView));
-    if (el) { el.textContent = ''; el.hidden = true; }
+    if (el) {
+      el.textContent = '';
+      el.dataset.transient = '';
+      el.hidden = true;
+    }
+  }
+
+  function clearTransientError(view) {
+    var el = $('err-' + (view || currentView));
+    if (el && el.dataset.transient === '1') clearError(view || currentView);
   }
 
   function done(view) {
@@ -126,7 +155,7 @@
   }
 
   function loadOverview() {
-    return call('get_overview').then(function (d) {
+    return callFor('dash', 'get_overview').then(function (d) {
       if (d) renderOverview(d);
     });
   }
@@ -204,13 +233,13 @@
     };
   }
 
-  function loadOpportunities() {
+  function loadOpportunities(keepClosed) {
     var seq = ++oppSeq;
-    return call('list_opportunities', currentFilters()).then(function (d) {
+    return callFor('opps', 'list_opportunities', currentFilters()).then(function (d) {
       if (!d || seq !== oppSeq) return;
       oppRows = Array.isArray(d.rows) ? d.rows : [];
-      var keep = oppRows.some(function (r) { return String(r.id) === selectedId; });
-      if (!keep) selectedId = oppRows.length ? String(oppRows[0].id) : null;
+      var keep = selectedId != null && oppRows.some(function (r) { return String(r.id) === selectedId; });
+      if (!keep) selectedId = (!keepClosed && oppRows.length) ? String(oppRows[0].id) : null;
       $('opps-meta').innerHTML = fmtNum(oppTotal != null ? oppTotal : d.total) + ' rows<br>showing ' + oppRows.length;
       renderOpps();
     });
@@ -301,7 +330,7 @@
   }
 
   function loadSources() {
-    return call('get_sources').then(function (list) {
+    return callFor('runs', 'get_sources').then(function (list) {
       if (Array.isArray(list)) renderSources(list);
     });
   }
@@ -376,11 +405,14 @@
   }
 
   function runTask(key, args, view) {
-    return call('run_task', key, args || {}).then(done(view || currentView));
+    var targetView = view || currentView;
+    return callFor(targetView, 'run_task', key, args || {}).then(done(targetView));
   }
 
   function pollLogs() {
-    return call('get_logs', logCursor).then(function (d) {
+    if (logsBusy) return Promise.resolve();
+    logsBusy = true;
+    return callRaw({ view: 'runs', transient: true }, 'get_logs', [logCursor]).then(function (d) {
       if (!d || !Array.isArray(d.lines)) return;
       if (d.next != null) logCursor = d.next;
       if (!d.lines.length) return;
@@ -414,11 +446,18 @@
       log.appendChild(frag);
       while (log.childElementCount > LOG_CAP) log.removeChild(log.firstElementChild);
       if (atBottom) log.scrollTop = log.scrollHeight;
+    }).then(function () {
+      logsBusy = false;
+    }, function () {
+      logsBusy = false;
     });
   }
 
   function pollStatus() {
-    return call('get_status').then(function (d) {
+    if (statusBusy) return Promise.resolve();
+    statusBusy = true;
+    var view = currentView;
+    return callRaw({ view: view, transient: true }, 'get_status', []).then(function (d) {
       if (!d) return;
       var list = Array.isArray(d.running) ? d.running : [];
       var was = running.length;
@@ -436,6 +475,10 @@
           if (currentView === 'opps') loadOpportunities();
         });
       }
+    }).then(function () {
+      statusBusy = false;
+    }, function () {
+      statusBusy = false;
     });
   }
 
@@ -477,7 +520,7 @@
   }
 
   function loadSettings() {
-    return call('get_settings').then(function (d) {
+    return callFor('settings', 'get_settings').then(function (d) {
       if (!d) return;
       renderKeys(Array.isArray(d.keys) ? d.keys : []);
       renderDaily(d.daily);
@@ -488,12 +531,16 @@
     var btn = $('btn-check-keys');
     btn.disabled = true;
     btn.textContent = 'Checking…';
-    call('check_keys').then(function (d) {
+    callFor('settings', 'check_keys').then(function (d) {
       btn.textContent = 'Check keys';
-      btn.disabled = false;
-      if (!d) return;
+      if (!d) {
+        btn.disabled = !$('keys-body').querySelector('td.mono');
+        return;
+      }
       clearError('settings');
-      renderKeys(Array.isArray(d.keys) ? d.keys : []);
+      var list = Array.isArray(d.keys) ? d.keys : [];
+      renderKeys(list);
+      btn.disabled = !list.length;
       $('keys-checked').textContent = 'Checked at ' + (d.checked_at || '—');
     });
   }
@@ -503,11 +550,11 @@
     var enabled = $('daily-state').value === 'on';
     var time = $('daily-time').value;
     if (enabled && !/^\d{2}:\d{2}$/.test(time)) {
-      showError('Pick a time for the daily sweep.');
+      showError('Pick a time for the daily sweep.', 'settings');
       return;
     }
     btn.disabled = true;
-    call('set_daily', enabled, time || null).then(function (d) {
+    callFor('settings', 'set_daily', enabled, time || null).then(function (d) {
       btn.disabled = false;
       if (!d) return;
       clearError('settings');
@@ -519,11 +566,29 @@
   function setRowStatus(status) {
     var r = currentRow();
     if (!r) return;
-    call('mark_opportunity_status', r.id, status).then(function (res) {
-      if (!res) return;
+    var btnApplied = $('d-applied');
+    var btnDone = $('d-done');
+    btnApplied.disabled = true;
+    btnDone.disabled = true;
+    callFor('opps', 'mark_opportunity_status', r.id, status, r.canonical_key || null).then(function (res) {
+      btnApplied.disabled = false;
+      btnDone.disabled = false;
+      if (!res) {
+        renderDetail();
+        return;
+      }
       clearError('opps');
       oppTotal = null;
-      loadOverview().then(loadOpportunities);
+      var archived = !!res.archived;
+      if (archived) {
+        selectedId = null;
+        renderOpps();
+      }
+      loadOverview().then(function () { return loadOpportunities(archived); });
+    }, function () {
+      btnApplied.disabled = false;
+      btnDone.disabled = false;
+      renderDetail();
     });
   }
 
@@ -552,7 +617,7 @@
     $('d-open').addEventListener('click', function () {
       var r = currentRow();
       if (!r || !r.link) return;
-      call('open_link', r.link).then(function (res) { if (res) clearError('opps'); });
+      callFor('opps', 'open_link', r.link).then(function (res) { if (res) clearError('opps'); });
     });
     $('d-reeval').addEventListener('click', function () {
       var r = currentRow();
@@ -571,7 +636,7 @@
       var tr = btn.closest('tr[data-key]');
       if (!tr) return;
       if (btn.dataset.act === 'stop') {
-        call('stop_task', tr.dataset.key).then(done('runs'));
+        callFor('runs', 'stop_task', tr.dataset.key).then(done('runs'));
       } else {
         runTask(tr.dataset.key, readArgs(tr), 'runs');
       }
@@ -580,10 +645,10 @@
     function evaluateLink() {
       var url = $('tool-url').value.trim();
       if (!/^https?:\/\/\S+$/i.test(url)) {
-        showError('Paste a full link that starts with https://');
+        showError('Paste a full link starting with http:// or https://', 'tools');
         return;
       }
-      call('run_task', 'evaluate_url', { url: url }).then(function (res) {
+      callFor('tools', 'run_task', 'evaluate_url', { url: url }).then(function (res) {
         if (!res) return;
         clearError('tools');
         switchView('runs');
@@ -598,10 +663,10 @@
     function harvestSeed() {
       var url = $('tool-seed-url').value.trim();
       if (!/^https?:\/\/\S+$/i.test(url)) {
-        showError('Paste a full link that starts with https://');
+        showError('Paste a full link starting with http:// or https://', 'tools');
         return;
       }
-      call('run_task', 'seed_harvest', { url: url }).then(function (res) {
+      callFor('tools', 'run_task', 'seed_harvest', { url: url }).then(function (res) {
         if (!res) return;
         clearError('tools');
         switchView('runs');
@@ -619,7 +684,7 @@
       var out = $('tool-clean-result');
       btn.disabled = true;
       btn.textContent = 'Cleaning…';
-      call('clean_tracker_now', true, true, true).then(function (res) {
+      callFor('tools', 'clean_tracker_now', true, true, true).then(function (res) {
         btn.disabled = false;
         btn.textContent = 'Clean now';
         if (!res) return;
@@ -637,7 +702,7 @@
       });
     });
     $('tool-open').addEventListener('click', function () {
-      call('open_tracker').then(function (res) { if (res) clearError('tools'); });
+      callFor('tools', 'open_tracker').then(function (res) { if (res) clearError('tools'); });
     });
 
     $('btn-daily').addEventListener('click', function () { runTask('daily', {}, 'settings'); });

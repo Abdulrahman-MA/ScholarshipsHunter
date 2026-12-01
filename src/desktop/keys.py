@@ -5,6 +5,7 @@ sent only in request headers and are never returned, logged or stored.
 """
 from __future__ import annotations
 
+import http.client
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -57,7 +58,7 @@ def probe(provider: str, key: str, timeout: float = TIMEOUT_S,
         except Exception:
             body = ""
         return classify(exc.code, body)
-    except (urllib.error.URLError, TimeoutError, OSError):
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
         return UNREACHABLE
 
 

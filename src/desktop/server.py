@@ -36,10 +36,16 @@ def public_methods(api: Api) -> dict:
 
 
 class Handler(SimpleHTTPRequestHandler):
-    api: Api
-    methods: dict
-    token: str
-    hosts: frozenset
+    api: Api | None = None
+    methods: dict = {}
+    token: str = ""
+    hosts: frozenset = frozenset()
+    timeout = 15
+
+    def setup(self):
+        super().setup()
+        if self.request is not None:
+            self.request.settimeout(self.timeout)
 
     def log_message(self, fmt, *args):  # keep the console quiet
         pass
@@ -49,8 +55,17 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
 
+    def _hosts(self) -> frozenset:
+        return getattr(self.server, "_hunter_hosts", self.hosts)
+
+    def _token(self) -> str:
+        return getattr(self.server, "_hunter_token", self.token)
+
+    def _methods(self) -> dict:
+        return getattr(self.server, "_hunter_methods", self.methods)
+
     def _host_ok(self) -> bool:
-        return (self.headers.get("Host") or "").lower() in self.hosts
+        return (self.headers.get("Host") or "").lower() in self._hosts()
 
     def _json(self, status: int, payload) -> None:
         body = json.dumps(payload).encode("utf-8")
@@ -58,12 +73,28 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def list_directory(self, path):
+        self._json(403, {"error": "Directory listing disabled"})
+        return None
+
+    def translate_path(self, path):
+        translated = super().translate_path(path)
+        ui_root = UI_DIR.resolve()
+        try:
+            resolved = Path(translated).resolve()
+        except OSError:
+            return str(ui_root / "__not_found__")
+        if not resolved.is_relative_to(ui_root):
+            return str(ui_root / "__not_found__")
+        return str(resolved)
 
     def do_GET(self):
         if not self._host_ok():
             return self._json(403, {"error": "Forbidden host"})
-        if self.path.startswith("/api/"):
+        if self.path.split("?", 1)[0].startswith("/api/"):
             return self._json(405, {"error": "Use POST"})
         return super().do_GET()
 
@@ -84,15 +115,17 @@ class Handler(SimpleHTTPRequestHandler):
         return self.rfile.read(length) if length else b""
 
     def do_POST(self):
+        if not self._host_ok():
+            return self._json(403, {"error": "Forbidden host"})
+        token = self._token()
+        if not token or not hmac.compare_digest(self.headers.get("X-Hunter-Token") or "", token):
+            return self._json(401, {"error": "Missing or wrong session token. Open the URL printed at startup."})
         raw = self._read_body()
         if raw is None:
             return self._json(413, {"error": "Request too large"})
-        if not self._host_ok():
-            return self._json(403, {"error": "Forbidden host"})
-        if not hmac.compare_digest(self.headers.get("X-Hunter-Token") or "", self.token):
-            return self._json(401, {"error": "Missing or wrong session token. Open the URL printed at startup."})
-        name = self.path[len("/api/"):] if self.path.startswith("/api/") else ""
-        fn = self.methods.get(name)
+        path_only = self.path.split("?", 1)[0]
+        name = path_only[len("/api/"):] if path_only.startswith("/api/") else ""
+        fn = self._methods().get(name)
         if fn is None:
             return self._json(404, {"error": f"Unknown method: {name}"})
         try:
@@ -114,10 +147,10 @@ def make_server(port: int = 8765, api: Api | None = None, token: str | None = No
     token = token or secrets.token_urlsafe(24)
     server = ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, directory=str(UI_DIR)))
     actual = server.server_address[1]
-    Handler.api = api
-    Handler.methods = public_methods(api)
-    Handler.token = token
-    Handler.hosts = frozenset({f"127.0.0.1:{actual}", f"localhost:{actual}"})
+    server._hunter_api = api
+    server._hunter_methods = public_methods(api)
+    server._hunter_token = token
+    server._hunter_hosts = frozenset({f"127.0.0.1:{actual}", f"localhost:{actual}"})
     url = f"http://127.0.0.1:{actual}/index.html#token={token}"
     return server, url
 

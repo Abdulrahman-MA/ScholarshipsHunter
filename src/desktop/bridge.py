@@ -101,7 +101,7 @@ class Api:
         return {"ok": True, "daily": _daily_view(runner.set_daily(enabled, time))}
 
     @_safe
-    def mark_opportunity_status(self, row_id, status="Done"):
+    def mark_opportunity_status(self, row_id, status="Done", expected_key=None):
         from src.utils.clean_excel import mark_row_status
 
         if isinstance(row_id, bool):
@@ -116,7 +116,7 @@ class Api:
             raise ValueError("status must be Active, Done, or Applied")
         default_path = tracker.REPO_ROOT / "scholarships_tracker.xlsx"
         kwargs = {"excel_path": str(tracker.TRACKER_PATH)} if tracker.TRACKER_PATH != default_path else {}
-        res = mark_row_status(idx, status, **kwargs)
+        res = mark_row_status(idx, status, archive_done=True, expected_key=expected_key, **kwargs)
         tracker.invalidate_cache()
         return {"ok": True, **(res if isinstance(res, dict) else {})}
 

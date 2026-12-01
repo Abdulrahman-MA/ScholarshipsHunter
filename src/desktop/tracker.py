@@ -11,7 +11,7 @@ from typing import Any
 
 import pandas as pd
 
-from src.core import dates
+from src.core import dates, store
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TRACKER_PATH = REPO_ROOT / "scholarships_tracker.xlsx"
@@ -114,8 +114,20 @@ def _load_frame(path: Path) -> pd.DataFrame:
         return df
 
 
+def _is_canonical_tracker(resolved: Path) -> bool:
+    return resolved == TRACKER_PATH and TRACKER_PATH == REPO_ROOT / "scholarships_tracker.xlsx"
+
+
 def row_count(path: Path | None = None) -> int:
-    return len(_load_frame(Path(path) if path is not None else TRACKER_PATH))
+    resolved = Path(path) if path is not None else TRACKER_PATH
+    if _is_canonical_tracker(resolved):
+        store.bootstrap_from_excel_if_empty(excel_path=str(resolved))
+        conn = store._connect()
+        try:
+            return int(conn.execute("SELECT COUNT(*) FROM opportunities WHERE archived = 0").fetchone()[0])
+        finally:
+            conn.close()
+    return len(_load_frame(resolved))
 
 
 def map_row(rec: dict, row_id: int, today: dt.date) -> dict:
@@ -136,15 +148,27 @@ def map_row(rec: dict, row_id: int, today: dt.date) -> dict:
     row["expired"] = dates.is_deadline_expired(raw_deadline, today=today)
     row["score"] = score
     row["tier"] = tier_for(score)
+    row["canonical_key"] = store.canonical_key_for_row(
+        row.get("link", ""), row.get("title", ""), row.get("institution", "")
+    )
     return row
 
 
 def load_rows(path: Path | None = None, today: dt.date | None = None) -> list[dict]:
     today = today or dt.date.today()
     resolved = Path(path) if path is not None else TRACKER_PATH
+    if _is_canonical_tracker(resolved):
+        records = [
+            (store._row_to_excel_dict(r), _text(r.get("canonical_key", "")))
+            for r in store.list_opportunities(archived=False, bootstrap_excel=str(resolved))
+        ]
+    else:
+        records = [(rec, "") for rec in _load_frame(resolved).to_dict("records")]
     rows = []
-    for idx, rec in enumerate(_load_frame(resolved).to_dict("records")):
+    for idx, (rec, ckey) in enumerate(records):
         row = map_row(rec, idx + 2, today)
+        if ckey:
+            row["canonical_key"] = ckey
         if row["title"] or row["link"]:
             rows.append(row)
     return rows

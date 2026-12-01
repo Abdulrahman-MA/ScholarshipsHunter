@@ -294,16 +294,22 @@ def test_bridge_mark_status_clean_tracker_and_archive_preservation(tmp_path, mon
     res_applied = api.mark_opportunity_status(3, "Applied")
     assert res_applied["ok"] is True
     assert res_applied["status"] == "Applied"
+    assert res_applied["archived"] is True
 
     listed = api.list_opportunities({})
     by_title = {r["title"]: r for r in listed["rows"]}
-    assert by_title["Done Fellowship"]["status"] == "Applied"
+    assert "Done Fellowship" not in by_title
     assert by_title["Active MSc"]["deadline"] == future_date
     assert by_title["Active MSc"]["scraped_date"] == "2026-12-01"
 
+    wb_immediate = openpyxl.load_workbook(tracker_path)
+    assert "Archive_Done_Applied" in wb_immediate.sheetnames
+    archive_immediate = pd.read_excel(tracker_path, sheet_name="Archive_Done_Applied", keep_default_na=False)
+    assert list(archive_immediate["Title"]) == ["Done Fellowship"]
+
     cleaned = api.clean_tracker_now(remove_stale=True, archive_done=True, remove_red=True)
     assert cleaned["ok"] is True
-    assert cleaned["archived_done"] == 1
+    assert cleaned["archived_done"] == 0
     assert cleaned["removed_stale"] == 1
     assert cleaned["kept"] == 1
 
@@ -322,6 +328,63 @@ def test_bridge_mark_status_clean_tracker_and_archive_preservation(tmp_path, mon
     sup_count = conn.execute("SELECT COUNT(*) FROM suppressed_hashes").fetchone()[0]
     conn.close()
     assert sup_count >= 1
+
+
+def test_bridge_mark_status_expected_key_mismatch(tmp_path, monkeypatch):
+    tracker_path, _ = _patch_isolated_data(monkeypatch, tmp_path)
+    future_date = (dt.date.today() + dt.timedelta(days=60)).isoformat()
+
+    _export(tracker_path, 88, "first fit", link="https://x.example/first", deadline=future_date, title="First MSc")
+    _export(tracker_path, 82, "second fit", link="https://x.example/second", deadline=future_date, title="Second MSc")
+
+    api = Api()
+    rows = {r["title"]: r for r in api.list_opportunities({})["rows"]}
+    first = rows["First MSc"]
+    second = rows["Second MSc"]
+    assert first["canonical_key"]
+    assert second["canonical_key"]
+    assert first["canonical_key"] != second["canonical_key"]
+
+    err = api.mark_opportunity_status(first["id"], "Done", second["canonical_key"])
+    assert "error" in err
+
+    after = {r["title"]: r for r in api.list_opportunities({})["rows"]}
+    assert set(after) == {"First MSc", "Second MSc"}
+    assert after["First MSc"]["status"] == "Active"
+    assert after["Second MSc"]["status"] == "Active"
+
+
+def test_server_multi_instance_isolation():
+    class _TaggedApi(_StubApi):
+        def __init__(self, tag):
+            self.tag = tag
+
+        def whoami(self):
+            return {"tag": self.tag}
+
+    srv1, url1 = server.make_server(0, api=_TaggedApi("one"), token="TOKEN_ONE")
+    srv2, url2 = server.make_server(0, api=_TaggedApi("two"), token="TOKEN_TWO")
+    t1 = threading.Thread(target=srv1.serve_forever, daemon=True)
+    t2 = threading.Thread(target=srv2.serve_forever, daemon=True)
+    t1.start()
+    t2.start()
+    base1 = url1.split("/index.html")[0]
+    base2 = url2.split("/index.html")[0]
+    try:
+        assert base1 != base2
+        assert _post(base1, "/api/whoami", token="TOKEN_ONE") == (200, {"tag": "one"})
+        assert _post(base2, "/api/whoami", token="TOKEN_TWO") == (200, {"tag": "two"})
+        assert _post(base1, "/api/whoami", token="TOKEN_TWO")[0] == 401
+        assert _post(base2, "/api/whoami", token="TOKEN_ONE")[0] == 401
+        host1 = base1.split("://", 1)[1]
+        host2 = base2.split("://", 1)[1]
+        assert _post(base1, "/api/whoami", token="TOKEN_ONE", host=host2)[0] == 403
+        assert _post(base2, "/api/whoami", token="TOKEN_TWO", host=host1)[0] == 403
+    finally:
+        srv1.shutdown()
+        srv2.shutdown()
+        srv1.server_close()
+        srv2.server_close()
 
 
 def test_reevaluate_replaces_existing_row(tmp_path):

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import atexit
 import csv
 import datetime as dt
 import io
@@ -15,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from src.core import http_client
 from . import tracker
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -42,6 +44,7 @@ class Arg:
     label: str
     default: str
     kind: str = "text"
+    max_val: int = 500
 
 
 @dataclass(frozen=True)
@@ -73,7 +76,7 @@ TASKS: dict[str, Task] = {t.key: t for t in [
          (Arg("pages", "Search pages", "3", "int"), Arg("category", "Discipline slug", "physics", "slug"))),
     Task("corner", "Scholarships Corner", "Fast REST API",
          lambda a: ["src/scrapers/scholarshipscorner.py", "--pages", a["pages"], "--per-page", a["per_page"]],
-         (Arg("pages", "Pages", "5", "int"), Arg("per_page", "Posts per page (max 100)", "50", "int"))),
+         (Arg("pages", "Pages", "5", "int"), Arg("per_page", "Posts per page (max 100)", "50", "int", max_val=100))),
     Task("masters", "MastersPortal", "Hybrid Browser/AI",
          lambda a: ["src/scrapers/mastersportal.py", "--pages", a["pages"], "--discipline", a["discipline"]],
          (Arg("pages", "Search pages", "3", "int"), Arg("discipline", "Discipline slug", "physics", "slug"))),
@@ -121,14 +124,18 @@ def validate_args(task: Task, args: Any) -> dict[str, str]:
         raw = args.get(arg.name)
         value = arg.default if raw in (None, "") else str(raw).strip()
         if arg.kind == "int":
-            if not value.isdigit() or not 1 <= int(value) <= 500:
-                raise ValueError(f"{arg.label} must be a whole number from 1 to 500")
+            max_val = arg.max_val
+            if task.key == "corner" and arg.name == "per_page":
+                max_val = min(max_val, 100)
+            if not (value.isascii() and value.isdigit()) or not 1 <= int(value) <= max_val:
+                raise ValueError(f"{arg.label} must be a whole number from 1 to {max_val}")
         elif arg.kind == "slug":
             if not _SLUG.match(value):
                 raise ValueError(f"{arg.label} must be a slug such as 'physics'")
         elif arg.kind == "url":
             if len(value) > 2000 or not _URL.match(value):
                 raise ValueError("Enter a valid http(s) URL")
+            http_client.validate_public_http_url(value, allow_loopback=False)
         out[arg.name] = value
     return out
 
@@ -212,6 +219,7 @@ class TaskManager:
         self._state: dict[str, str] = {}
         self._info: dict[str, dict] = _load_state(self._state_path)
         self._logs = LogBuffer()
+        atexit.register(self.stop_all)
 
     def start(self, key: str, args: Any = None) -> int:
         task = TASKS.get(key)
@@ -243,14 +251,21 @@ class TaskManager:
             self._runs[key] = run
             self._state[key] = "running"
 
-        if stdin_text is not None:
-            try:
-                proc.stdin.write(stdin_text)
-                proc.stdin.close()
-            except OSError:
-                pass
-        self._logs.add(key, f"Started {task.name} (pid {proc.pid})", "info")
-        threading.Thread(target=self._watch, args=(task, run), daemon=True).start()
+        try:
+            if stdin_text is not None:
+                try:
+                    proc.stdin.write(stdin_text)
+                    proc.stdin.close()
+                except OSError:
+                    pass
+            self._logs.add(key, f"Started {task.name} (pid {proc.pid})", "info")
+            threading.Thread(target=self._watch, args=(task, run), daemon=True).start()
+        except Exception:
+            with self._lock:
+                self._runs.pop(key, None)
+                self._state[key] = "failed"
+            _kill_tree(proc)
+            raise
         return proc.pid
 
     def stop(self, key: str) -> None:
@@ -260,6 +275,15 @@ class TaskManager:
                 raise RuntimeError("Task is not running")
             self._stopping.add(key)
         _kill_tree(run.proc)
+
+    def stop_all(self) -> None:
+        with self._lock:
+            runs = list(self._runs.items())
+            for key, _ in runs:
+                self._stopping.add(key)
+        for _, run in runs:
+            if run.proc.poll() is None:
+                _kill_tree(run.proc)
 
     def _watch(self, task: Task, run: _Run) -> None:
         proc = run.proc
@@ -298,13 +322,17 @@ class TaskManager:
                            "ok" if state == "ok" else "error")
 
     def _save(self) -> None:
+        tmp = Path(f"{self._state_path}.{os.getpid()}.{threading.get_ident()}.tmp")
         try:
             self._state_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self._state_path.with_suffix(".json.tmp")
             tmp.write_text(json.dumps({"tasks": self._info}, indent=2), encoding="utf-8")
             os.replace(tmp, self._state_path)
         except OSError:
-            pass
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
 
     def logs(self, since: int = 0) -> dict:
         return self._logs.since(int(since or 0))
@@ -366,13 +394,14 @@ def parse_schedule_csv(text: str) -> dict:
         values = [str(v or "") for v in row.values()]
         if not any(SCHEDULE_TASK_MARK in v.lower() for v in values):
             continue
-        state = str(row.get("Scheduled Task State") or "Enabled")
+        norm = {str(k or "").strip().lower(): str(v or "").strip() for k, v in row.items() if k is not None}
+        state = norm.get("scheduled task state") or "Enabled"
         result["enabled"] = state.lower() != "disabled"
-        for key, field in (("time", "Start Time"), ("next_run", "Next Run Time")):
-            value = str(row.get(field) or "").strip()
+        for key, field in (("time", "start time"), ("next_run", "next run time")):
+            value = norm.get(field, "").strip()
             result[key] = value if value and value.upper() != "N/A" else None
         result["time"] = to_hhmm(result["time"])
-        result["task_name"] = str(row.get("TaskName") or "").strip() or None
+        result["task_name"] = norm.get("taskname", "").strip() or None
         break
     return result
 

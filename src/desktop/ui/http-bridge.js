@@ -8,7 +8,12 @@
   if (window.pywebview) return;
   var m = /(?:^#|&)token=([^&]+)/.exec(location.hash || '');
   if (!m || (location.protocol !== 'http:' && location.protocol !== 'https:')) return;
-  var token = decodeURIComponent(m[1]);
+  var token;
+  try {
+    token = decodeURIComponent(m[1]);
+  } catch (_) {
+    return;
+  }
 
   function remote(name) {
     return function () {
@@ -28,11 +33,13 @@
     };
   }
 
-  var cache = {};
+  var cache = Object.create(null);
   window.pywebview = {
     api: new Proxy({}, {
       get: function (_, name) {
-        if (typeof name !== 'string') return undefined;
+        if (typeof name !== 'string' || name === 'then' || name === 'catch' || name === 'finally') {
+          return undefined;
+        }
         return cache[name] || (cache[name] = remote(name));
       }
     })
