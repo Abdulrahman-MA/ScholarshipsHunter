@@ -1,11 +1,7 @@
-/* Scholarships Hunter desktop UI. Vanilla JS, no build step.
-   Every data call goes through window.pywebview.api (contract: docs/design/desktop-api.md).
-   Errors come back as {error: "..."} and are shown in the rust line under the page header. */
 (function () {
   'use strict';
 
   var TIER_LABEL = { fit: 'strong fit', maybe: 'second look', no: 'not a fit' };
-  var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var MON_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   var DAY_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   var STATES = {
@@ -28,8 +24,6 @@
   var runPid = null;
   var runStarted = 0;
 
-  /* ---------- helpers ---------- */
-
   function $(id) { return document.getElementById(id); }
 
   function esc(v) {
@@ -37,7 +31,7 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
-  // escaped value for innerHTML, or an em dash when empty
+
   function dash(v) { return v == null || v === '' ? '—' : esc(v); }
   function fmtNum(n) { return n == null || n === '' ? '—' : Number(n).toLocaleString('en-US'); }
   function tierClass(t) { return t === 'fit' || t === 'maybe' || t === 'no' ? t : 'none'; }
@@ -47,13 +41,17 @@
     return pad(Math.floor(sec / 60)) + ':' + pad(sec % 60);
   }
   function dayWord(n) { return n === 0 ? 'today' : n === 1 ? '1 day' : n + ' days'; }
-  // "2026-11-15" -> "15 Nov" (or "15 Nov 2026"); falls back to the raw Excel text
-  function fmtDate(iso, raw, withYear) {
-    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
-    if (!m) return raw || '';
-    return m[3] + ' ' + MON[+m[2] - 1] + (withYear ? ' ' + m[1] : '');
+
+  function fmtDate(iso, raw) {
+    return iso || raw || '';
   }
-  // "action_items" may be a string or a list; split on newlines, bullets and semicolons
+
+  function fmtTimestamp(ts) {
+    if (!ts) return '—';
+    var m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/.exec(String(ts));
+    return m ? m[1] + ' ' + m[2] : String(ts);
+  }
+
   function splitActions(v) {
     if (!v) return [];
     var text = Array.isArray(v) ? v.join('\n') : String(v);
@@ -61,6 +59,7 @@
       return s.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim();
     }).filter(Boolean);
   }
+
   function stateClass(s) {
     if (!s) return 'dim';
     if (/healthy|ok|valid/i.test(s)) return 'ok';
@@ -73,7 +72,6 @@
     window.addEventListener('pywebviewready', function () { cb(); }, { once: true });
   }
 
-  // Calls an api method. Resolves to the result, or null after showing an error.
   function call(name) {
     var args = Array.prototype.slice.call(arguments, 1);
     return Promise.resolve().then(function () {
@@ -97,11 +95,12 @@
     el.textContent = String(msg);
     el.hidden = false;
   }
+
   function clearError(view) {
     var el = $('err-' + (view || currentView));
     if (el) { el.textContent = ''; el.hidden = true; }
   }
-  // success handler for an action: clears the view's error and refreshes status and sources
+
   function done(view) {
     return function (res) {
       if (!res) return res;
@@ -111,8 +110,6 @@
       return res;
     };
   }
-
-  /* ---------- views ---------- */
 
   function switchView(v) {
     currentView = v;
@@ -127,8 +124,6 @@
     if (v === 'runs') loadSources();
     if (v === 'settings') loadSettings();
   }
-
-  /* ---------- overview ---------- */
 
   function loadOverview() {
     return call('get_overview').then(function (d) {
@@ -155,7 +150,8 @@
       tail = '<i>Nothing</i> closes in the next 30 days.';
     }
     $('dash-title').innerHTML = greet + '. ' + tail;
-    $('dash-meta').innerHTML = 'last sweep ' + dash(d.last_sweep) + '<br>next ' + dash(d.next_sweep);
+    var staleMeta = d.stale ? '<br>expired ' + fmtNum(d.stale) : '';
+    $('dash-meta').innerHTML = 'last sweep ' + dash(fmtTimestamp(d.last_sweep)) + '<br>next ' + dash(d.next_sweep) + staleMeta;
 
     if (d.total != null) oppTotal = d.total;
     $('fig-total').textContent = fmtNum(d.total);
@@ -196,14 +192,14 @@
     }
   }
 
-  /* ---------- opportunities ---------- */
-
   function currentFilters() {
     return {
       q: $('f-q').value.trim(),
       tier: $('f-tier').value,
       funding: $('f-funding').value,
       level: $('f-level').value,
+      status: $('f-status').value,
+      hide_stale: $('f-stale').value,
       sort: $('f-sort').value
     };
   }
@@ -226,9 +222,12 @@
       tb.innerHTML = '<tr><td colspan="4" class="empty">No opportunities match these filters.</td></tr>';
     } else {
       tb.innerHTML = oppRows.map(function (r) {
+        var badges = '';
+        if (r.expired) badges += ' <span class="state err">exp</span>';
+        if (r.status && r.status !== 'Active') badges += ' <span class="state ok">' + esc(r.status) + '</span>';
         return '<tr data-id="' + esc(r.id) + '" tabindex="0" class="' + (String(r.id) === selectedId ? 'sel' : '') + '">' +
           '<td><span class="score ' + tierClass(r.tier) + '">' + dash(r.score) + '</span></td>' +
-          '<td>' + dash(r.title) + '</td>' +
+          '<td>' + dash(r.title) + badges + '</td>' +
           '<td class="dim">' + dash(r.institution) + '</td>' +
           '<td class="mono">' + dash(fmtDate(r.deadline_iso, r.deadline)) + '</td>' +
           '</tr>';
@@ -261,11 +260,18 @@
     $('d-score').textContent = (r.score == null ? '—' : r.score) + (label ? ' · ' + label : '');
     $('d-title').textContent = r.title || 'Untitled';
     $('d-inst').textContent = r.institution || '—';
-    $('d-level').textContent = [r.category, r.type].filter(Boolean).join(' · ') || '—';
+    $('d-level').textContent = r.type || '—';
+    var st = r.status || 'Active';
+    $('d-status').innerHTML = esc(st) + (r.expired ? ' <span class="state err">· expired</span>' : '');
     $('d-funding').textContent = r.funding || '—';
-    var closes = fmtDate(r.deadline_iso, r.deadline, true);
-    $('d-closes').innerHTML = esc(closes || '—') +
-      (r.days_left != null ? ' <span class="days">· ' + esc(dayWord(r.days_left)) + '</span>' : '');
+    var closes = fmtDate(r.deadline_iso, r.deadline);
+    var daysNote = '';
+    if (r.expired) {
+      daysNote = ' <span class="state err">· expired</span>';
+    } else if (r.days_left != null) {
+      daysNote = ' <span class="days">· ' + esc(dayWord(r.days_left)) + '</span>';
+    }
+    $('d-closes').innerHTML = esc(closes || '—') + daysNote;
     $('d-fields').textContent = r.fields || '—';
     $('d-source').textContent = r.source || '—';
 
@@ -290,9 +296,9 @@
 
     $('d-open').disabled = !r.link;
     $('d-reeval').disabled = !r.link;
+    $('d-applied').disabled = st === 'Applied';
+    $('d-done').disabled = st === 'Done';
   }
-
-  /* ---------- sources ---------- */
 
   function loadSources() {
     return call('get_sources').then(function (list) {
@@ -304,7 +310,6 @@
     var runningCount = list.filter(function (s) { return s.state === 'running'; }).length;
     $('runs-kicker').textContent = list.length + ' sources · ' + runningCount + ' running';
 
-    // Rebuild the rows only when the set of sources changes, so typed args survive the 2s refresh.
     var sig = list.map(function (s) { return s.key; }).join('|');
     if (sig !== srcSig) {
       srcSig = sig;
@@ -343,7 +348,7 @@
   function updateRow(s) {
     var tr = rowFor(s.key);
     if (!tr) return;
-    tr.querySelector('[data-f=last]').textContent = s.last_run || '—';
+    tr.querySelector('[data-f=last]').textContent = fmtTimestamp(s.last_run);
     tr.querySelector('[data-f=new]').textContent = s.new_count == null ? '—' : String(s.new_count);
 
     var st = STATES[s.state] || STATES.idle;
@@ -374,8 +379,6 @@
     return call('run_task', key, args || {}).then(done(view || currentView));
   }
 
-  /* ---------- log ---------- */
-
   function pollLogs() {
     return call('get_logs', logCursor).then(function (d) {
       if (!d || !Array.isArray(d.lines)) return;
@@ -386,7 +389,6 @@
       var empty = $('log-empty');
       if (empty) empty.parentNode.removeChild(empty);
 
-      // follow the tail only while the user is already at the bottom
       var atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 24;
       var frag = document.createDocumentFragment();
       d.lines.forEach(function (l) {
@@ -415,8 +417,6 @@
     });
   }
 
-  /* ---------- sidebar status ---------- */
-
   function pollStatus() {
     return call('get_status').then(function (d) {
       if (!d) return;
@@ -432,8 +432,9 @@
       renderStatus();
       if (list.length || was || currentView === 'runs') loadSources();
       if (was && !list.length) {
-        loadOverview();
-        if (currentView === 'opps') loadOpportunities();
+        loadOverview().then(function () {
+          if (currentView === 'opps') loadOpportunities();
+        });
       }
     });
   }
@@ -452,8 +453,6 @@
     $('st-meta').textContent = 'pid ' + (runPid == null ? '—' : runPid) + ' · ' +
       mmss((Date.now() - runStarted) / 1000) + ' elapsed' + more;
   }
-
-  /* ---------- settings ---------- */
 
   function renderKeys(keys) {
     $('keys-body').innerHTML = keys.length
@@ -517,23 +516,28 @@
     });
   }
 
-  /* ---------- bindings ---------- */
+  function setRowStatus(status) {
+    var r = currentRow();
+    if (!r) return;
+    call('mark_opportunity_status', r.id, status).then(function (res) {
+      if (!res) return;
+      clearError('opps');
+      oppTotal = null;
+      loadOverview().then(loadOpportunities);
+    });
+  }
 
   function bind() {
     document.querySelectorAll('nav button').forEach(function (b) {
       b.addEventListener('click', function () { switchView(b.dataset.v); });
     });
 
-    // Overview
-    // (no controls beyond the figures and tables)
-
-    // Opportunities
     var qTimer = null;
     $('f-q').addEventListener('input', function () {
       clearTimeout(qTimer);
       qTimer = setTimeout(loadOpportunities, 200);
     });
-    ['f-tier', 'f-funding', 'f-level', 'f-sort'].forEach(function (id) {
+    ['f-tier', 'f-funding', 'f-level', 'f-status', 'f-stale', 'f-sort'].forEach(function (id) {
       $(id).addEventListener('change', loadOpportunities);
     });
     $('opps-body').addEventListener('click', function (e) {
@@ -555,8 +559,9 @@
       if (!r || !r.link) return;
       runTask('evaluate_url', { url: r.link }, 'opps');
     });
+    $('d-applied').addEventListener('click', function () { setRowStatus('Applied'); });
+    $('d-done').addEventListener('click', function () { setRowStatus('Done'); });
 
-    // Sources
     $('btn-deep').addEventListener('click', function () { runTask('deep_eval', {}, 'runs'); });
     $('btn-backlog').addEventListener('click', function () { runTask('backlog', {}, 'runs'); });
     $('btn-all').addEventListener('click', function () { runTask('run_all', {}, 'runs'); });
@@ -572,7 +577,6 @@
       }
     });
 
-    // Tools
     function evaluateLink() {
       var url = $('tool-url').value.trim();
       if (!/^https?:\/\/\S+$/i.test(url)) {
@@ -590,19 +594,56 @@
     $('tool-url').addEventListener('keydown', function (e) {
       if (e.key === 'Enter') evaluateLink();
     });
+
+    function harvestSeed() {
+      var url = $('tool-seed-url').value.trim();
+      if (!/^https?:\/\/\S+$/i.test(url)) {
+        showError('Paste a full link that starts with https://');
+        return;
+      }
+      call('run_task', 'seed_harvest', { url: url }).then(function (res) {
+        if (!res) return;
+        clearError('tools');
+        switchView('runs');
+        pollStatus();
+      });
+    }
+    $('tool-seed-btn').addEventListener('click', harvestSeed);
+    $('tool-seed-url').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') harvestSeed();
+    });
+
     $('tool-login').addEventListener('click', function () { runTask('login', {}, 'tools'); });
-    $('tool-clean').addEventListener('click', function () { runTask('clean', {}, 'tools'); });
+    $('tool-clean').addEventListener('click', function () {
+      var btn = $('tool-clean');
+      var out = $('tool-clean-result');
+      btn.disabled = true;
+      btn.textContent = 'Cleaning…';
+      call('clean_tracker_now', true, true, true).then(function (res) {
+        btn.disabled = false;
+        btn.textContent = 'Clean now';
+        if (!res) return;
+        clearError('tools');
+        if (out) {
+          out.textContent = 'Removed ' + (res.removed_stale || 0) + ' stale, ' +
+            (res.removed_red || 0) + ' low-fit, ' + (res.deduped || 0) +
+            ' dupes; archived ' + (res.archived_done || 0) + '. Kept ' +
+            (res.kept || 0) + '.';
+        }
+        oppTotal = null;
+        loadOverview().then(function () {
+          if (currentView === 'opps') loadOpportunities();
+        });
+      });
+    });
     $('tool-open').addEventListener('click', function () {
       call('open_tracker').then(function (res) { if (res) clearError('tools'); });
     });
 
-    // Settings
     $('btn-daily').addEventListener('click', function () { runTask('daily', {}, 'settings'); });
     $('btn-check-keys').addEventListener('click', checkKeys);
     $('btn-daily-save').addEventListener('click', saveDaily);
   }
-
-  /* ---------- start ---------- */
 
   function init() {
     bind();

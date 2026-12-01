@@ -1,8 +1,3 @@
-"""Read-only access to the scholarship tracker workbook.
-
-Nothing in this module writes to the Excel file. Parsed rows are cached by
-file path and modification time, so the UI can poll cheaply.
-"""
 from __future__ import annotations
 
 import datetime as dt
@@ -16,20 +11,20 @@ from typing import Any
 
 import pandas as pd
 
+from src.core import dates
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TRACKER_PATH = REPO_ROOT / "scholarships_tracker.xlsx"
 BACKLOG_PATH = REPO_ROOT / "data" / "scraped_backlog.json"
 DLQ_PATH = REPO_ROOT / "data" / "dead_letter_queue.jsonl"
 LAST_RUN_PATH = REPO_ROOT / "data" / "last_daily_run.txt"
 
-# Same thresholds as apply_excel_formatting() in src/core/exporter.py (Green / Yellow / Red).
 GREEN_MIN = 75
 YELLOW_MIN = 50
-MAX_ROWS = 500
+MAX_ROWS = 2500
 CLOSING_DAYS = 30
 YIELD_DAYS = 7
 
-# Excel column -> Opportunity field
 COLUMN_MAP = {
     "Category": "category",
     "Title": "title",
@@ -45,23 +40,12 @@ COLUMN_MAP = {
     "Match Score": "score",
     "AI Rationale": "rationale",
     "Deep Checked": "deep_checked",
+    "Status": "status",
 }
 
 _lock = threading.Lock()
 _cache: dict[str, Any] = {"key": None, "df": None}
 
-_DATE_FORMATS = (
-    "%Y-%m-%d", "%Y/%m/%d", "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%d/%m/%y",
-    "%d %B %Y", "%d %b %Y", "%d %B, %Y", "%d %b, %Y", "%d-%b-%Y", "%d-%B-%Y",
-    "%B %d %Y", "%b %d %Y", "%B %d, %Y", "%b %d, %Y",
-)
-_DATE_PATTERNS = (
-    r"\d{4}-\d{1,2}-\d{1,2}",
-    r"\d{4}/\d{1,2}/\d{1,2}",
-    r"\d{1,2}[/.-]\d{1,2}[/.-]\d{4}",
-    r"\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}",
-    r"[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4}",
-)
 _LEVEL_PATTERNS = {
     "phd": r"\bph\.?\s?d\b|doctoral|doctorate",
     "masters": r"\bmasters?\b|\bmsc\b|\bm\.sc\b|postgraduate",
@@ -79,37 +63,8 @@ def _text(value: Any) -> str:
     return str(value).strip()
 
 
-def parse_deadline(raw: Any) -> dt.date | None:
-    """Parse a deadline cell to a date. Ambiguous slash dates are read as day/month.
-
-    Returns None for anything unparseable (e.g. "rolling", "TBA").
-    """
-    if raw is None or raw is pd.NaT:
-        return None
-    if isinstance(raw, dt.datetime):
-        return _sane(raw.date())
-    if isinstance(raw, dt.date):
-        return _sane(raw)
-    s = _text(raw)
-    if not s:
-        return None
-    s = re.sub(r"(\d)(st|nd|rd|th)\b", r"\1", s, flags=re.IGNORECASE)
-    s = re.sub(r"(?<=[A-Za-z])\.", "", s)
-    s = re.sub(r"\bSept\b", "Sep", s, flags=re.IGNORECASE)
-    s = re.sub(r"\s+", " ", s)
-    candidates = [s]
-    candidates += [m.group(0) for pat in _DATE_PATTERNS if (m := re.search(pat, s))]
-    for cand in candidates:
-        for fmt in _DATE_FORMATS:
-            try:
-                return _sane(dt.datetime.strptime(cand, fmt).date())
-            except ValueError:
-                continue
-    return None
-
-
-def _sane(d: dt.date) -> dt.date | None:
-    return d if 2000 <= d.year <= 2100 else None
+def parse_deadline(raw: Any, reference_date: dt.date | None = None) -> dt.date | None:
+    return dates.parse_deadline(raw, reference_date=reference_date)
 
 
 def score_to_int(raw: Any) -> int | None:
@@ -138,13 +93,18 @@ def _empty_frame() -> pd.DataFrame:
     return pd.DataFrame(columns=list(COLUMN_MAP))
 
 
+def invalidate_cache() -> None:
+    with _lock:
+        _cache["key"] = None
+        _cache["df"] = None
+
+
 def _load_frame(path: Path) -> pd.DataFrame:
-    """Read the workbook (read-only), reusing the cached frame while mtime is unchanged."""
     try:
-        mtime = path.stat().st_mtime_ns
+        st = path.stat()
     except FileNotFoundError:
         return _empty_frame()
-    key = (str(path), mtime)
+    key = (str(path), st.st_mtime_ns, st.st_size)
     with _lock:
         if _cache["key"] == key:
             return _cache["df"]
@@ -154,30 +114,37 @@ def _load_frame(path: Path) -> pd.DataFrame:
         return df
 
 
-def row_count(path: Path = TRACKER_PATH) -> int:
-    return len(_load_frame(Path(path)))
+def row_count(path: Path | None = None) -> int:
+    return len(_load_frame(Path(path) if path is not None else TRACKER_PATH))
 
 
 def map_row(rec: dict, row_id: int, today: dt.date) -> dict:
-    """Map one Excel record to an Opportunity dict (see docs/design/desktop-api.md)."""
     row: dict[str, Any] = {"id": row_id}
     for col, field in COLUMN_MAP.items():
         if field not in ("score",):
             row[field] = _text(rec.get(col, ""))
-    deadline = parse_deadline(rec.get("Deadline", ""))
+    if not row.get("status"):
+        row["status"] = "Active"
+    raw_deadline = rec.get("Deadline", "")
+    row["deadline"] = dates.normalize_deadline(raw_deadline, reference_date=today) if _text(raw_deadline) else ""
+    raw_scraped = rec.get("Scraped Date", "")
+    row["scraped_date"] = dates.normalize_scraped_date(raw_scraped) if _text(raw_scraped) else ""
+    deadline = parse_deadline(raw_deadline, reference_date=today)
     score = score_to_int(rec.get("Match Score", ""))
     row["deadline_iso"] = deadline.isoformat() if deadline else None
     row["days_left"] = (deadline - today).days if deadline else None
+    row["expired"] = dates.is_deadline_expired(raw_deadline, today=today)
     row["score"] = score
     row["tier"] = tier_for(score)
     return row
 
 
-def load_rows(path: Path = TRACKER_PATH, today: dt.date | None = None) -> list[dict]:
+def load_rows(path: Path | None = None, today: dt.date | None = None) -> list[dict]:
     today = today or dt.date.today()
+    resolved = Path(path) if path is not None else TRACKER_PATH
     rows = []
-    for idx, rec in enumerate(_load_frame(Path(path)).to_dict("records")):
-        row = map_row(rec, idx + 2, today)  # id = Excel row number
+    for idx, rec in enumerate(_load_frame(resolved).to_dict("records")):
+        row = map_row(rec, idx + 2, today)
         if row["title"] or row["link"]:
             rows.append(row)
     return rows
@@ -199,6 +166,10 @@ def _matches(row: dict, f: dict[str, str]) -> bool:
         return False
     if f["level"] and f["level"].lower() not in levels_of(row):
         return False
+    if f["status"] and (row.get("status") or "Active").lower() != f["status"].lower():
+        return False
+    if f["hide_stale"].lower() in ("1", "true", "yes") and row.get("expired"):
+        return False
     return True
 
 
@@ -213,9 +184,8 @@ def _sorted(rows: list[dict], sort: str) -> list[dict]:
 
 
 def query(rows: list[dict], filters: dict | None = None) -> dict:
-    """Filter and sort rows. Empty filter strings mean no filter."""
     raw = filters or {}
-    f = {k: str(raw.get(k) or "").strip() for k in ("q", "tier", "funding", "level", "sort")}
+    f = {k: str(raw.get(k) or "").strip() for k in ("q", "tier", "funding", "level", "sort", "status", "hide_stale")}
     matched = _sorted([r for r in rows if _matches(r, f)], f["sort"])
     return {"total": len(matched), "rows": matched[:MAX_ROWS]}
 
@@ -252,7 +222,6 @@ def _dlq_entries(path: Path) -> list[dict]:
 
 
 def source_yield(rows: list[dict], dlq_path: Path, today: dt.date) -> list[dict]:
-    """Per-source count of rows scraped in the last 7 days, plus dead-letter failures."""
     cutoff = today - dt.timedelta(days=YIELD_DAYS)
     counts: Counter = Counter()
     failed: Counter = Counter()
@@ -271,23 +240,29 @@ def source_yield(rows: list[dict], dlq_path: Path, today: dt.date) -> list[dict]
 
 def overview(
     today: dt.date | None = None,
-    tracker_path: Path = TRACKER_PATH,
-    backlog_path: Path = BACKLOG_PATH,
-    dlq_path: Path = DLQ_PATH,
-    last_run_path: Path = LAST_RUN_PATH,
+    tracker_path: Path | None = None,
+    backlog_path: Path | None = None,
+    dlq_path: Path | None = None,
+    last_run_path: Path | None = None,
 ) -> dict:
     today = today or dt.date.today()
-    rows = load_rows(tracker_path, today)
+    rows = load_rows(tracker_path if tracker_path is not None else TRACKER_PATH, today)
     tiers = Counter(r["tier"] for r in rows)
-    closing = [r for r in rows if r["days_left"] is not None and 0 <= r["days_left"] <= CLOSING_DAYS]
+    closing = [
+        r for r in rows
+        if r["days_left"] is not None
+        and 0 <= r["days_left"] <= CLOSING_DAYS
+        and (r.get("status") or "Active").lower() != "done"
+    ]
     closing.sort(key=lambda r: r["deadline_iso"])
     return {
         "total": len(rows),
         "fit": tiers["fit"],
         "maybe": tiers["maybe"],
         "no": tiers["no"],
-        "backlog": _backlog_count(backlog_path),
-        "last_sweep": _read_text(last_run_path) or None,
+        "stale": sum(1 for r in rows if r["expired"]),
+        "backlog": _backlog_count(backlog_path if backlog_path is not None else BACKLOG_PATH),
+        "last_sweep": _read_text(last_run_path if last_run_path is not None else LAST_RUN_PATH) or None,
         "closing": closing,
-        "yield": source_yield(rows, dlq_path, today),
+        "yield": source_yield(rows, dlq_path if dlq_path is not None else DLQ_PATH, today),
     }

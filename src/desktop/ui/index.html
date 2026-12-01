@@ -21,7 +21,6 @@
 </nav>
 
 <main>
-<!-- OVERVIEW -->
 <section class="view active" id="dash">
   <header class="page">
     <div><div class="kicker" id="dash-kicker">&nbsp;</div><h1 id="dash-title">&nbsp;</h1></div>
@@ -48,10 +47,9 @@
   </div>
 </section>
 
-<!-- OPPORTUNITIES -->
 <section class="view" id="opps">
   <header class="page">
-    <div><div class="kicker">scholarships_tracker.xlsx · read only</div><h1>Opportunities</h1></div>
+    <div><div class="kicker">scholarships_tracker.xlsx · live tracker</div><h1>Opportunities</h1></div>
     <div class="meta" id="opps-meta"></div>
   </header>
   <p class="errline" id="err-opps" hidden></p>
@@ -75,6 +73,16 @@
       <option value="internship">Fellowship / internship</option>
       <option value="school">School / diploma</option>
     </select>
+    <select id="f-status" aria-label="Status">
+      <option value="">All statuses</option>
+      <option value="active">Active</option>
+      <option value="applied">Applied</option>
+      <option value="done">Done</option>
+    </select>
+    <select id="f-stale" aria-label="Freshness">
+      <option value="">All deadlines</option>
+      <option value="1">Hide expired</option>
+    </select>
     <select id="f-sort" aria-label="Sort">
       <option value="deadline">Closing soonest</option>
       <option value="score">Highest fit</option>
@@ -94,6 +102,7 @@
         <div class="dim" id="d-inst"></div>
         <dl>
           <dt>Level</dt><dd id="d-level"></dd>
+          <dt>Status</dt><dd id="d-status"></dd>
           <dt>Funding</dt><dd id="d-funding"></dd>
           <dt>Closes</dt><dd id="d-closes"></dd>
           <dt>Fields</dt><dd id="d-fields"></dd>
@@ -103,16 +112,17 @@
         <p class="quote" id="d-why"></p>
         <h2>To prepare</h2>
         <ol id="d-prep"></ol>
-        <div class="actions">
+        <div class="actions" style="flex-wrap:wrap">
           <button class="btn" id="d-open">Open application</button>
           <button class="btn line" id="d-reeval">Re-evaluate</button>
+          <button class="btn line" id="d-applied">Mark Applied</button>
+          <button class="btn line" id="d-done">Mark Done</button>
         </div>
       </div>
     </aside>
   </div>
 </section>
 
-<!-- SOURCES -->
 <section class="view" id="runs">
   <header class="page">
     <div><div class="kicker" id="runs-kicker">&nbsp;</div><h1>Sources</h1></div>
@@ -130,7 +140,6 @@
   <div class="log" id="log"><div class="empty" id="log-empty">No output yet. Run a source to see its log here.</div></div>
 </section>
 
-<!-- TOOLS -->
 <section class="view" id="tools">
   <header class="page"><div><div class="kicker">Utilities</div><h1>Tools</h1></div></header>
   <p class="errline" id="err-tools" hidden></p>
@@ -141,14 +150,22 @@
       <div class="row"><input id="tool-url" placeholder="https://" aria-label="Scholarship link"><button class="btn" id="tool-eval">Evaluate</button></div>
     </div>
     <div class="tool">
+      <h3>Harvest a seed / roundup page</h3>
+      <p>Spider all scholarship links on a roundup or portal page (e.g. BrightScholarship, OpportunityGenie, TinyURL).</p>
+      <div class="row"><input id="tool-seed-url" placeholder="https://" aria-label="Seed or roundup link"><button class="btn" id="tool-seed-btn">Harvest</button></div>
+    </div>
+    <div class="tool">
       <h3>Sign-in browser</h3>
-      <p>Opens the shared browser profile so you can log in to WhatsApp and the portals.</p>
+      <p>Opens the shared browser profile so you can log in to ProFellow, WeMakeScholars, and MastersPortal.</p>
       <button class="btn line" id="tool-login">Open browser</button>
     </div>
     <div class="tool">
-      <h3>Tidy the tracker</h3>
-      <p>Removes duplicate rows and repairs formatting in the Excel file.</p>
-      <button class="btn line" id="tool-clean">Run cleaner</button>
+      <h3>Purge stale, done &amp; low-fit rows</h3>
+      <p>Removes expired deadlines, archives Done/Applied rows, drops low-fit rows, and deduplicates the tracker.</p>
+      <div class="row">
+        <button class="btn line" id="tool-clean">Clean now</button>
+        <span class="empty" id="tool-clean-result"></span>
+      </div>
     </div>
     <div class="tool">
       <h3>Open in Excel</h3>
@@ -158,7 +175,6 @@
   </div>
 </section>
 
-<!-- SETTINGS -->
 <section class="view" id="settings">
   <header class="page"><div><div class="kicker">Read from .env · keys never shown</div><h1>Settings</h1></div></header>
   <p class="errline" id="err-settings" hidden></p>

@@ -16,7 +16,6 @@ ENV/
 
 # Browser Sessions & Login Cookies (NEVER COMMIT)
 data/*_session/
-data/whatsapp_session/
 data/profellow_session/
 data/mastersportal_session/
 data/wemakescholars_session/
@@ -28,7 +27,7 @@ data/*.bak
 data/*.lock
 *.lock
 
-# Temporary Runtime Queues & Backlogs
+# Temporary Runtime Queues & Backups
 data/dead_letter_queue.jsonl
 data/scraped_backlog.json
 data/last_daily_run.txt
@@ -54,4 +53,3 @@ Thumbs.db
 # Graphify cache (regenerable)
 graphify-out/cache/
 data/desktop_state.json
-
