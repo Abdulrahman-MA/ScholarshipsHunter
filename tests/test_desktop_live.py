@@ -1,12 +1,13 @@
-"""Tests for the pieces that replaced the desktop app's mock/dead paths:
-key health probing, daily-schedule control, the real browser-preview server,
-and re-evaluate replacing the stale tracker row.
+"""Tests for desktop key health probing, daily-schedule control, browser-preview server,
+mark_opportunity_status, clean_tracker_now, Archive_Done_Applied preservation, and re-evaluation.
 
 No network: probes use a fake opener, schtasks uses a fake runner, the server
 is driven over loopback with a stub Api.
 """
+import datetime as dt
 import io
 import json
+import sqlite3
 import sys
 import threading
 import types
@@ -14,19 +15,18 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import openpyxl
 import pandas as pd
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.core import exporter  # noqa: E402
-from src.desktop import keys, runner, server  # noqa: E402
-from src.desktop.bridge import Api  # noqa: E402
+from src.core import config, exporter, queue_store
+from src.desktop import keys, runner, server, tracker
+from src.desktop.bridge import Api
 
 SECRET = "gsk_" + "Q" * 40 + "a91f"
 
-
-# ---------- key health ----------
 
 @pytest.mark.parametrize("status, body, state", [
     (200, "", keys.HEALTHY),
@@ -50,9 +50,14 @@ def test_requests_carry_key_in_headers_never_url():
 
 
 class _Resp:
-    def __init__(self, status): self.status = status
-    def __enter__(self): return self
-    def __exit__(self, *a): return False
+    def __init__(self, status):
+        self.status = status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
 
 
 def _http_error(code, body=b""):
@@ -89,8 +94,6 @@ def test_bridge_check_keys_masks_and_never_leaks(monkeypatch):
     assert out["keys"][0]["masked"] == "gsk_····a91f"
     assert SECRET not in json.dumps(out) and "Q" * 10 not in json.dumps(out)
 
-
-# ---------- daily schedule ----------
 
 CSV = (
     '"HostName","TaskName","Next Run Time","Status","Task To Run","Start Time","Scheduled Task State"\n'
@@ -147,8 +150,6 @@ def test_set_daily_runs_schtasks_and_surfaces_failure(monkeypatch):
 def test_bridge_set_daily_rejects_non_bool():
     assert "error" in Api().set_daily("yes", "07:00")
 
-
-# ---------- browser-preview server ----------
 
 class _StubApi:
     def get_status(self):
@@ -214,7 +215,7 @@ def test_server_blocks_private_and_unknown_and_bad_bodies(live_server):
     assert _post(base, "/api/nope")[0] == 404
     assert _post(base, "/api/echo", b"not json")[0] == 400
     assert _post(base, "/api/echo", b'{"args":"x"}')[0] == 400
-    assert _post(base, "/api/get_status", b'{"args":[1,2,3]}')[1].get("error")  # arity -> error dict
+    assert _post(base, "/api/get_status", b'{"args":[1,2,3]}')[1].get("error")
 
 
 def test_server_serves_ui_without_mock(live_server):
@@ -225,31 +226,108 @@ def test_server_serves_ui_without_mock(live_server):
     assert not (server.UI_DIR / "mock.js").exists()
 
 
-def test_real_api_exposes_new_methods():
+def test_real_api_exposes_new_methods_and_no_whatsapp_tasks():
     names = set(server.public_methods(Api()))
-    assert {"check_keys", "set_daily", "get_settings", "run_task"} <= names
+    assert {
+        "check_keys",
+        "set_daily",
+        "get_settings",
+        "run_task",
+        "mark_opportunity_status",
+        "clean_tracker_now",
+    } <= names
     assert not any(n.startswith("_") for n in names)
+    assert "whatsapp" not in runner.TASKS
+    assert {"portals", "genie", "seed_harvest"} <= set(runner.TASKS)
 
 
-# ---------- re-evaluate replaces the stale row ----------
-
-def _opp(score, rationale):
+def _opp(score, rationale, link="https://x.example/msc", deadline="2027-03-01", title="MSc Physics"):
     return types.SimpleNamespace(
-        category="Physics", opportunity_title="MSc Physics", opportunity_type="Masters",
-        deadline="2026-12-01", funding_status="Fully funded", fields_of_study=["Physics"],
-        application_link="https://x.example/msc", action_items="Apply",
+        category="Physics", opportunity_title=title, opportunity_type="Masters",
+        deadline=deadline, funding_status="Fully funded", fields_of_study=["Physics"],
+        application_link=link, action_items="Apply",
         institution_or_country="Univ", match_score=score, reasoning=rationale)
 
 
-def _export(path, score, rationale, replace=None):
-    item = {"opp": _opp(score, rationale), "msg": {"source": "Manual", "text": "t", "scraped_date": "2026-11-04"}}
+def _export(path, score, rationale, replace=None, link="https://x.example/msc",
+            deadline="2027-03-01", title="MSc Physics"):
+    item = {
+        "opp": _opp(score, rationale, link=link, deadline=deadline, title=title),
+        "msg": {"source": "PortalFeeds", "text": "t", "scraped_date": "Dec 1, 2026"},
+    }
     exporter.export_to_excel([item], str(path), replace_links=replace)
+
+
+def _patch_isolated_data(monkeypatch, tmp_path):
+    db_path = tmp_path / "processed.db"
+    backlog_path = tmp_path / "backlog.json"
+    tracker_path = tmp_path / "tracker.xlsx"
+    for mod_name in ("src.core.config", "core.config"):
+        mod = sys.modules.get(mod_name)
+        if mod is not None:
+            monkeypatch.setattr(mod, "PROCESSED_SQLITE_DB", str(db_path))
+            monkeypatch.setattr(mod, "BACKLOG_FILE", str(backlog_path))
+            monkeypatch.setattr(mod, "OUTPUT_EXCEL_FILE", str(tracker_path))
+    monkeypatch.setattr(config, "PROCESSED_SQLITE_DB", str(db_path))
+    monkeypatch.setattr(config, "BACKLOG_FILE", str(backlog_path))
+    monkeypatch.setattr(config, "OUTPUT_EXCEL_FILE", str(tracker_path))
+    monkeypatch.setattr(tracker, "TRACKER_PATH", tracker_path)
+    tracker.invalidate_cache()
+    queue_store.init_db(str(db_path))
+    return tracker_path, db_path
+
+
+def test_bridge_mark_status_clean_tracker_and_archive_preservation(tmp_path, monkeypatch):
+    tracker_path, db_path = _patch_isolated_data(monkeypatch, tmp_path)
+    future_date = (dt.date.today() + dt.timedelta(days=60)).isoformat()
+    past_date = (dt.date.today() - dt.timedelta(days=10)).isoformat()
+
+    _export(tracker_path, 88, "strong fit", link="https://x.example/active", deadline=future_date, title="Active MSc")
+    _export(tracker_path, 84, "done fit", link="https://x.example/done", deadline=future_date, title="Done Fellowship")
+    _export(tracker_path, 80, "expired fit", link="https://x.example/stale", deadline=past_date, title="Stale Program")
+
+    api = Api()
+    assert "error" in api.mark_opportunity_status(1, "Done")
+    assert "error" in api.mark_opportunity_status(True, "Done")
+    assert "error" in api.mark_opportunity_status(2, "InvalidStatus")
+
+    res_applied = api.mark_opportunity_status(3, "Applied")
+    assert res_applied["ok"] is True
+    assert res_applied["status"] == "Applied"
+
+    listed = api.list_opportunities({})
+    by_title = {r["title"]: r for r in listed["rows"]}
+    assert by_title["Done Fellowship"]["status"] == "Applied"
+    assert by_title["Active MSc"]["deadline"] == future_date
+    assert by_title["Active MSc"]["scraped_date"] == "2026-12-01"
+
+    cleaned = api.clean_tracker_now(remove_stale=True, archive_done=True, remove_red=True)
+    assert cleaned["ok"] is True
+    assert cleaned["archived_done"] == 1
+    assert cleaned["removed_stale"] == 1
+    assert cleaned["kept"] == 1
+
+    wb = openpyxl.load_workbook(tracker_path)
+    assert "Archive_Done_Applied" in wb.sheetnames
+    archive_df = pd.read_excel(tracker_path, sheet_name="Archive_Done_Applied", keep_default_na=False)
+    assert list(archive_df["Title"]) == ["Done Fellowship"]
+
+    _export(tracker_path, 91, "brand new", link="https://x.example/new", deadline=future_date, title="New MSc")
+    wb_after = openpyxl.load_workbook(tracker_path)
+    assert "Archive_Done_Applied" in wb_after.sheetnames
+    archive_after = pd.read_excel(tracker_path, sheet_name="Archive_Done_Applied", keep_default_na=False)
+    assert list(archive_after["Title"]) == ["Done Fellowship"]
+
+    conn = sqlite3.connect(db_path)
+    sup_count = conn.execute("SELECT COUNT(*) FROM suppressed_hashes").fetchone()[0]
+    conn.close()
+    assert sup_count >= 1
 
 
 def test_reevaluate_replaces_existing_row(tmp_path):
     path = tmp_path / "tracker.xlsx"
     _export(path, 40, "old")
-    _export(path, 90, "new")  # scraper semantics: keep-first, new evaluation discarded
+    _export(path, 90, "new")
     df = pd.read_excel(path)
     assert len(df) == 1 and df.loc[0, "AI Rationale"] == "old"
 
