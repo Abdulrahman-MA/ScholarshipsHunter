@@ -50,3 +50,8 @@ data/*.log
 Thumbs.db
 .agent/
 .gemini/
+
+# Graphify cache (regenerable)
+graphify-out/cache/
+data/desktop_state.json
+

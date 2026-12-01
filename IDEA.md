@@ -1,0 +1,1 @@
+Autonomous multi-source scholarship & fellowship intelligence engine. Ingests opportunities across 8 global portals & broadcast channels, evaluating candidate fit using a rotating pool of Groq LPUs & Gemini Flash into an automated tracker.
