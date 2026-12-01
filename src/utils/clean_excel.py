@@ -3,14 +3,25 @@ import datetime as dt
 import os
 import re
 import sys
+import time
+from typing import Any
 import pandas as pd
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from core import config
-from core import dates
-from core import exporter
-from core import http_client
-from core import queue_store
+if __package__ and __package__.startswith("src."):
+    from src.core import config
+    from src.core import dates
+    from src.core import exporter
+    from src.core import http_client
+    from src.core import queue_store
+    from src.core import store
+else:
+    sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from core import config
+    from core import dates
+    from core import exporter
+    from core import http_client
+    from core import queue_store
+    from core import store
 
 DEFAULT_COLUMNS = [
     "Category",
@@ -33,11 +44,22 @@ DEFAULT_COLUMNS = [
 DONE_STATUSES = {"done", "applied", "completed", "submitted"}
 VALID_ROW_STATUSES = {"active", "done", "applied", "completed", "submitted"}
 RE_DELETE_CMD = re.compile(r"\b(DELETE|DELETED|SKIP|SKIPPED|DISMISS|DISMISSED)\b", re.IGNORECASE)
-RE_DELETE_ACTION = re.compile(r"\b(DELETE|SKIP|DISMISS)\b")
+RE_DELETE_ACTION = re.compile(
+    r"(?:\[(?:DELETE|SKIP|DISMISS)\]|^\s*(?:DELETE|DELETED|SKIP|SKIPPED|DISMISS|DISMISSED)\s*$)"
+)
 RE_DONE_CMD = re.compile(r"\b(DONE|APPLIED)\b", re.IGNORECASE)
-RE_DONE_ACTION = re.compile(r"\b(DONE|APPLIED)\b")
+RE_DONE_ACTION = re.compile(
+    r"(?:\[(?:DONE|APPLIED)\]|^\s*(?:DONE|APPLIED)\s*$)"
+)
 ACTION_DELETE_EXACT = {"delete", "deleted", "skip", "skipped", "dismiss", "dismissed"}
 ACTION_DONE_EXACT = {"done", "applied"}
+
+
+def _is_canonical_excel(excel_path: str) -> bool:
+    default_excel = os.path.abspath(getattr(config, "OUTPUT_EXCEL_FILE", ""))
+    return bool(default_excel) and (
+        os.path.normcase(os.path.abspath(excel_path)) == os.path.normcase(default_excel)
+    )
 
 
 def _cell_str(val) -> str:
@@ -124,30 +146,134 @@ def _align_columns(df: pd.DataFrame, column_order: list[str]) -> pd.DataFrame:
     return out[column_order + extra_cols]
 
 
+def _snapshot_preserved_sheets(excel_path: str, active_sheet_name: str) -> list[dict[str, Any]]:
+    if not os.path.exists(excel_path):
+        return []
+    return [
+        s
+        for s in exporter._snapshot_extra_sheets(excel_path)
+        if s.get("title") not in (active_sheet_name, "Archive_Done_Applied")
+    ]
+
+
 def _write_workbook_atomic(
     excel_path: str,
     active_df: pd.DataFrame,
     active_sheet_name: str,
     archive_df: pd.DataFrame,
     include_archive: bool,
+    extra_sheets: list[dict[str, Any]] | None = None,
 ) -> None:
     tmp_path = excel_path + ".tmp.xlsx"
     parent_dir = os.path.dirname(os.path.abspath(excel_path))
     if parent_dir:
         os.makedirs(parent_dir, exist_ok=True)
-    try:
-        with pd.ExcelWriter(tmp_path, engine="openpyxl") as writer:
-            active_df.to_excel(writer, sheet_name=active_sheet_name, index=False)
-            if include_archive:
-                archive_df.to_excel(writer, sheet_name="Archive_Done_Applied", index=False)
-        exporter.apply_excel_formatting(tmp_path)
-        os.replace(tmp_path, excel_path)
-    finally:
-        if os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
+
+    if extra_sheets is None:
+        extra_sheets = _snapshot_preserved_sheets(excel_path, active_sheet_name)
+    else:
+        extra_sheets = [
+            s
+            for s in extra_sheets
+            if s.get("title") not in (active_sheet_name, "Archive_Done_Applied")
+        ]
+
+    for attempt in range(3):
+        try:
+            with pd.ExcelWriter(tmp_path, engine="openpyxl") as writer:
+                active_df.to_excel(writer, sheet_name=active_sheet_name, index=False)
+                if include_archive:
+                    archive_df.to_excel(writer, sheet_name="Archive_Done_Applied", index=False)
+            if extra_sheets:
+                exporter._restore_extra_sheets(tmp_path, extra_sheets)
+            exporter.apply_excel_formatting(tmp_path)
+            os.replace(tmp_path, excel_path)
+            return
+        except PermissionError:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            if attempt < 2:
+                print(
+                    f"Excel file is open in another program. Retrying in 2 seconds... "
+                    f"(Attempt {attempt + 1}/3)"
+                )
+                time.sleep(2)
+            else:
+                raise
+        finally:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+
+
+def _sync_cleaned_store(
+    kept_rows: list[dict],
+    archive_rows: list[dict],
+    removed_rows: list[dict],
+    remove_stale: bool,
+    archive_done: bool,
+    remove_red: bool,
+    today: dt.date,
+) -> None:
+    store.init_store()
+    sync_rows = [{**row, "archived": 0} for row in kept_rows] + [
+        {**row, "archived": 1} for row in archive_rows
+    ]
+    if sync_rows:
+        store.upsert_opportunities(
+            sync_rows,
+            allow_overwrite=True,
+            evaluator="clean_excel",
+            bootstrap_excel=None,
+        )
+
+    live_keys = {
+        store.canonical_key_for_row(
+            _cell_str(r.get("Link", "")),
+            _cell_str(r.get("Title", "")),
+            _cell_str(r.get("Institution/Country", "")),
+        )
+        for r in (kept_rows + archive_rows)
+    }
+    removed_keys = [
+        ckey
+        for ckey in (
+            store.canonical_key_for_row(
+                _cell_str(r.get("Link", "")),
+                _cell_str(r.get("Title", "")),
+                _cell_str(r.get("Institution/Country", "")),
+            )
+            for r in removed_rows
+        )
+        if ckey and ckey not in live_keys
+    ]
+    if removed_keys:
+        conn = store._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            for i in range(0, len(removed_keys), 400):
+                chunk = removed_keys[i : i + 400]
+                placeholders = ",".join("?" for _ in chunk)
+                conn.execute(
+                    f"DELETE FROM opportunities WHERE canonical_key IN ({placeholders})",
+                    chunk,
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+    store.clean_store(
+        remove_stale=remove_stale,
+        archive_done=archive_done,
+        remove_red=remove_red,
+        today=today,
+        bootstrap_excel=None,
+    )
 
 
 def clean_tracker(
@@ -174,6 +300,7 @@ def clean_tracker(
 
     queue_store.init_db()
     column_order = list(getattr(exporter, "COLUMN_ORDER", DEFAULT_COLUMNS))
+    is_canonical = _is_canonical_excel(target_path)
 
     with queue_store.acquire_file_lock(target_path + ".lock", timeout=30.0):
         if not os.path.exists(target_path):
@@ -189,6 +316,7 @@ def clean_tracker(
                 if had_archive
                 else pd.DataFrame(columns=column_order)
             )
+        extra_sheets = _snapshot_preserved_sheets(target_path, active_sheet_name)
 
         stats["initial"] = len(df)
         df = _align_columns(df, column_order)
@@ -207,6 +335,7 @@ def clean_tracker(
             "red": [],
         }
         archived_rows: list[dict] = []
+        removed_rows: list[dict] = []
         candidate_kept: list[dict] = []
 
         for _, series in df.iterrows():
@@ -224,6 +353,7 @@ def clean_tracker(
             )
             if is_deleted:
                 stats["removed_deleted"] += 1
+                removed_rows.append(row)
                 suppressed_by_reason["deleted"].extend(_collect_suppression_keys(row))
                 continue
 
@@ -246,6 +376,7 @@ def clean_tracker(
 
             if remove_stale and dates.is_deadline_expired(row.get("Deadline", ""), today=ref_today):
                 stats["removed_stale"] += 1
+                removed_rows.append(row)
                 suppressed_by_reason["expired"].extend(_collect_suppression_keys(row))
                 continue
 
@@ -253,6 +384,7 @@ def clean_tracker(
             is_red = (score_val is not None and score_val < 50) or (cat_val.lower() == "red")
             if remove_red and is_red:
                 stats["removed_red"] += 1
+                removed_rows.append(row)
                 suppressed_by_reason["red"].extend(_collect_suppression_keys(row))
                 continue
 
@@ -309,6 +441,18 @@ def clean_tracker(
             active_sheet_name,
             archive_df,
             include_archive=bool(deduped_archive or had_archive),
+            extra_sheets=extra_sheets,
+        )
+
+    if is_canonical:
+        _sync_cleaned_store(
+            kept_rows=kept_rows,
+            archive_rows=deduped_archive,
+            removed_rows=removed_rows,
+            remove_stale=remove_stale,
+            archive_done=archive_done,
+            remove_red=remove_red,
+            today=ref_today,
         )
 
     return stats
@@ -319,6 +463,7 @@ def mark_row_status(
     status: str,
     excel_path: str | None = None,
     archive_done: bool = False,
+    expected_key: str | None = None,
 ) -> dict:
     row_num = int(row_id)
     if row_num < 2:
@@ -334,6 +479,7 @@ def mark_row_status(
         raise FileNotFoundError(f"Tracker file not found: {target_path}")
 
     column_order = list(getattr(exporter, "COLUMN_ORDER", DEFAULT_COLUMNS))
+    is_canonical = _is_canonical_excel(target_path)
 
     with queue_store.acquire_file_lock(target_path + ".lock", timeout=30.0):
         with pd.ExcelFile(target_path) as xf:
@@ -346,6 +492,7 @@ def mark_row_status(
                 if had_archive
                 else pd.DataFrame(columns=column_order)
             )
+        extra_sheets = _snapshot_preserved_sheets(target_path, active_sheet_name)
 
         df = _align_columns(df, column_order)
         df["Status"] = df["Status"].apply(lambda v: _cell_str(v) or "Active")
@@ -355,6 +502,16 @@ def mark_row_status(
             raise IndexError(f"Row {row_num} out of bounds (total active rows: {len(df)})")
 
         target_row = df.iloc[df_idx].to_dict()
+        row_key = store.canonical_key_for_row(
+            _cell_str(target_row.get("Link", "")),
+            _cell_str(target_row.get("Title", "")),
+            _cell_str(target_row.get("Institution/Country", "")),
+        )
+        if expected_key is not None and row_key != expected_key:
+            raise ValueError(
+                f"Row changed concurrently; expected key '{expected_key}', found '{row_key}'."
+            )
+
         target_row["Status"] = normalized_status
         title = _cell_str(target_row.get("Title", ""))
 
@@ -387,10 +544,28 @@ def mark_row_status(
             active_sheet_name,
             _align_columns(archive_df, column_order) if not archive_df.empty else archive_df,
             include_archive=bool(had_archive or not archive_df.empty),
+            extra_sheets=extra_sheets,
+        )
+
+    if is_canonical:
+        store.bootstrap_from_excel_if_empty(excel_path=os.path.abspath(target_path))
+        store.upsert_opportunities(
+            [{**target_row, "archived": 1 if archived_flag else 0}],
+            allow_overwrite=False,
+            evaluator="mark_row_status",
+            bootstrap_excel=None,
+        )
+        store.update_opportunity_status(
+            row_id=row_num,
+            status=normalized_status,
+            archive_done=archive_done,
+            expected_key=row_key,
+            bootstrap_excel=None,
         )
 
     return {
         "row_id": row_num,
+        "canonical_key": row_key,
         "title": title,
         "status": normalized_status,
         "archived": archived_flag,

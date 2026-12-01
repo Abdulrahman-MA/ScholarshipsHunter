@@ -23,6 +23,12 @@ def evaluate_manual_url(raw_url: str) -> int:
         print("No URL provided. Exiting.")
         return 1
 
+    try:
+        url = http_client.validate_public_http_url(url, allow_loopback=False)
+    except ValueError as exc:
+        print(f"Invalid or disallowed URL: {exc}")
+        return 1
+
     print(f"\n[1/3] Fetching and unrolling URL: {url}")
     final_url = url
     html_str = ""
@@ -71,6 +77,8 @@ def evaluate_manual_url(raw_url: str) -> int:
             user_data_dir = os.path.join(config.DATA_DIR, "manual_evaluator_session")
             os.makedirs(user_data_dir, exist_ok=True)
             try:
+                page_html = ""
+                body_text = ""
                 with sync_playwright() as p:
                     browser = p.chromium.launch_persistent_context(
                         user_data_dir=user_data_dir,
@@ -79,29 +87,34 @@ def evaluate_manual_url(raw_url: str) -> int:
                         ignore_default_args=["--enable-automation"],
                         args=["--disable-blink-features=AutomationControlled"],
                     )
-                    page = browser.new_page()
+                    try:
+                        page = browser.new_page()
 
-                    from playwright_stealth import Stealth
+                        from playwright_stealth import Stealth
 
-                    Stealth().apply_stealth_sync(page)
+                        Stealth().apply_stealth_sync(page)
 
-                    page.goto(final_url, wait_until="domcontentloaded", timeout=25000)
-                    time.sleep(2.5)
-                    final_url = page.url or final_url
-                    page_html = page.content()
-                    body_text = page.locator("body").inner_text()
-                    browser.close()
+                        page.goto(final_url, wait_until="domcontentloaded", timeout=25000)
+                        time.sleep(2.5)
+                        final_url = page.url or final_url
+                        page_html = page.content()
+                        body_text = page.locator("body").inner_text()
+                    finally:
+                        try:
+                            browser.close()
+                        except Exception:
+                            pass
 
-                    parsed = http_client.extract_article_content_and_links(page_html, final_url)
-                    parsed_text = str(parsed.get("text") or "").strip()
-                    official_links = parsed.get("official_links") or []
-                    if not official_link and official_links:
-                        official_link = str(official_links[0]).strip()
+                parsed = http_client.extract_article_content_and_links(page_html, final_url)
+                parsed_text = str(parsed.get("text") or "").strip()
+                official_links = parsed.get("official_links") or []
+                if not official_link and official_links:
+                    official_link = str(official_links[0]).strip()
 
-                    if len(parsed_text) >= 100:
-                        extracted_text = parsed_text
-                    elif body_text:
-                        extracted_text = body_text.strip()
+                if len(parsed_text) >= 100:
+                    extracted_text = parsed_text
+                elif body_text:
+                    extracted_text = body_text.strip()
             except Exception as e:
                 print(f"Failed to scrape URL: {e}")
                 if not extracted_text:

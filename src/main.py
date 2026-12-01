@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import time
+from urllib.parse import urlparse
 
 if hasattr(sys.stdout, "reconfigure"):
     try:
@@ -17,7 +18,6 @@ SRC_DIR = os.path.dirname(os.path.abspath(__file__))
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
-from dotenv import load_dotenv
 from core import config, dates, exporter, http_client, queue_store
 from core.matcher import evaluate_opportunity
 
@@ -60,8 +60,10 @@ TRANSIENT_ERROR_TOKENS = (
 def _is_aggregator_url(url: str) -> bool:
     if not url or not url.startswith(("http://", "https://")):
         return False
-    low = url.lower()
-    return any(host in low for host in AGGREGATOR_HOSTS)
+    host = (urlparse(url).hostname or "").lower()
+    if not host:
+        return False
+    return any(host == agg or host.endswith("." + agg) for agg in AGGREGATOR_HOSTS)
 
 
 def _enrich_application_link(opp, msg: dict) -> None:
@@ -100,10 +102,11 @@ def _flush_evaluated(evaluated_opps: list[dict]) -> bool:
     if not saved:
         print("\n[!] Failed to export batch to Excel. Evaluated items remain safely in backlog.")
         return False
+    processed_keys: list[str] = []
+    backlog_keys: list[str] = []
     for item in evaluated_opps:
         raw_msg = item["msg"]
         saved_opp = item["opp"]
-        processed_keys = []
         for candidate in (
             raw_msg.get("text", ""),
             raw_msg.get("link", ""),
@@ -113,15 +116,16 @@ def _flush_evaluated(evaluated_opps: list[dict]) -> bool:
         ):
             if isinstance(candidate, str) and candidate.strip() and candidate.strip() not in ("Unspecified", "N/A"):
                 processed_keys.append(candidate.strip())
+        backlog_keys.extend(_collect_msg_keys(raw_msg))
+    if processed_keys:
         queue_store.mark_processed(processed_keys)
-        queue_store.remove_from_backlog(_collect_msg_keys(raw_msg))
+    if backlog_keys:
+        queue_store.remove_from_backlog(backlog_keys)
     evaluated_opps.clear()
     return True
 
 
 def main() -> int:
-    load_dotenv()
-
     parser = argparse.ArgumentParser(description="ScholarshipsHunter Portal & Backlog Evaluator")
     parser.add_argument("--mode", type=str, choices=["backlog", "portals"], default="backlog", help="Execution mode")
     parser.add_argument("--limit", type=int, default=0, help="Maximum number of backlog items to evaluate (0 = all)")
@@ -133,12 +137,16 @@ def main() -> int:
     if args.mode == "portals":
         portal_script = os.path.join(SRC_DIR, "scrapers", "portal_feeds.py")
         print("[Mode: portals] Harvesting configured portals and seed links before evaluation...")
-        subprocess.run(
+        harvest_proc = subprocess.run(
             [sys.executable, portal_script, "--portal", "all", "--pages", "2", "--include-seeds", "--no-eval"],
             check=False,
         )
+        if harvest_proc.returncode != 0:
+            print(f"[!] Portal harvest failed with exit code {harvest_proc.returncode}")
+            return harvest_proc.returncode
 
     lock_path = os.path.join(config.DATA_DIR, "backlog_evaluation.lock")
+    had_fatal_error = False
     try:
         with queue_store.acquire_file_lock(lock_path, timeout=5.0):
             queue = queue_store.load_backlog()
@@ -222,6 +230,7 @@ def main() -> int:
                         if len(evaluated_opps) >= 5:
                             print("\n[Auto-Save] Saving batch to Excel & SQLite...")
                             if not _flush_evaluated(evaluated_opps):
+                                had_fatal_error = True
                                 break
                             print("Batch successfully secured.")
                     else:
@@ -230,7 +239,8 @@ def main() -> int:
                         if is_transient:
                             print(f"\n[!] API/Config limitation: {error_msg or 'Unknown transient error'}")
                             print("[!] Preserving all remaining backlog items for the next run.")
-                            _flush_evaluated(evaluated_opps)
+                            if not _flush_evaluated(evaluated_opps):
+                                had_fatal_error = True
                             break
 
                         print(f"  [!] Permanent content error ({error_msg}). Moving item to DLQ...")
@@ -251,11 +261,14 @@ def main() -> int:
                 print("\n[!] Script manually stopped by user. Saving current progress...")
             except Exception as exc:
                 print(f"\n[!] Unexpected evaluation error: {exc}")
+                had_fatal_error = True
             finally:
                 if evaluated_opps:
                     print(f"\nExporting final batch of {len(evaluated_opps)} opportunities to {config.OUTPUT_EXCEL_FILE}...")
                     if _flush_evaluated(evaluated_opps):
                         print("Data safely saved.")
+                    else:
+                        had_fatal_error = True
                 else:
                     print("\nBacklog run complete.")
     except (TimeoutError, BlockingIOError):
@@ -263,7 +276,7 @@ def main() -> int:
         print("  [!] Skipping duplicate evaluation to save tokens and prevent collisions.")
         return 0
 
-    return 0
+    return 1 if had_fatal_error else 0
 
 
 if __name__ == "__main__":

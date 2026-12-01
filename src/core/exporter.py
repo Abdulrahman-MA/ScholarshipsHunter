@@ -7,12 +7,14 @@ import time
 from typing import Any
 
 from openpyxl import load_workbook
-from openpyxl.styles import PatternFill
+from openpyxl.styles import Font, PatternFill
 import pandas as pd
 
+from . import config
 from . import dates
 from . import http_client
 from . import queue_store
+from . import store
 
 COLUMN_ORDER = [
     "Category",
@@ -103,7 +105,15 @@ def _restore_extra_sheets(excel_path: str, snapshots: list[dict[str, Any]]) -> N
                         cell.number_format = meta["number_format"]
                     if meta["hyperlink"]:
                         cell.hyperlink = meta["hyperlink"]
-                        cell.style = "Hyperlink"
+                        base_font = copy(meta["font"]) if meta["font"] is not None else Font()
+                        cell.font = Font(
+                            name=base_font.name,
+                            size=base_font.size,
+                            bold=base_font.bold,
+                            italic=base_font.italic,
+                            color="0563C1",
+                            underline="single",
+                        )
             for col_letter, width in snap["col_widths"].items():
                 ws.column_dimensions[col_letter].width = width
         wb.save(excel_path)
@@ -135,18 +145,26 @@ def _normalize_frame_columns(df: pd.DataFrame, today_date: dt.date) -> pd.DataFr
 
 
 def _save_pending_csv(backup_path: str, df: pd.DataFrame) -> None:
-    os.makedirs(os.path.dirname(os.path.abspath(backup_path)), exist_ok=True)
+    abs_backup = os.path.abspath(backup_path)
+    os.makedirs(os.path.dirname(abs_backup), exist_ok=True)
     merged = df.copy()
-    if os.path.exists(backup_path):
+    if os.path.exists(abs_backup):
         try:
-            existing_backup = pd.read_csv(backup_path, keep_default_na=False)
+            existing_backup = pd.read_csv(abs_backup, keep_default_na=False)
             merged = pd.concat([existing_backup, merged], ignore_index=True)
-        except Exception:
-            pass
+        except Exception as exc:
+            corrupt = f"{abs_backup}.corrupt.{int(time.time())}"
+            try:
+                os.replace(abs_backup, corrupt)
+            except OSError:
+                pass
+            print(f"Warning: quarantined unreadable pending_exports.csv to {corrupt}: {exc}")
     merged["_dedupe_key"] = merged.apply(_dedupe_key_for_series, axis=1)
     merged.drop_duplicates(subset=["_dedupe_key"], keep="first", inplace=True)
     merged.drop(columns=["_dedupe_key"], inplace=True)
-    merged.to_csv(backup_path, index=False)
+    tmp_csv = f"{abs_backup}.{os.getpid()}.tmp"
+    merged.to_csv(tmp_csv, index=False)
+    os.replace(tmp_csv, abs_backup)
 
 
 def export_to_excel(opportunities, output_path, replace_links=None) -> bool:
@@ -202,18 +220,29 @@ def export_to_excel(opportunities, output_path, replace_links=None) -> bool:
 
     df = pd.DataFrame(data)
     abs_output = os.path.abspath(output_path)
+    default_excel = os.path.abspath(getattr(config, "OUTPUT_EXCEL_FILE", ""))
+    is_canonical_target = bool(default_excel) and (
+        os.path.normcase(abs_output) == os.path.normcase(default_excel)
+    )
+    if is_canonical_target:
+        store.upsert_opportunities(
+            data,
+            replace_keys=replace_links,
+            evaluator="exporter",
+            bootstrap_excel=abs_output,
+        )
+
     backup_path = os.path.join(os.path.dirname(abs_output), "data", "pending_exports.csv")
-
-    if os.path.exists(backup_path):
-        try:
-            print("Found pending exports from a previous run. Merging them in...")
-            backup_df = pd.read_csv(backup_path, keep_default_na=False)
-            df = pd.concat([backup_df, df], ignore_index=True)
-        except Exception as e:
-            print(f"Warning: could not read pending_exports.csv: {e}")
-
     lock_file = abs_output + ".lock"
     with queue_store.acquire_file_lock(lock_file, timeout=30.0):
+        if os.path.exists(backup_path):
+            try:
+                print("Found pending exports from a previous run. Merging them in...")
+                backup_df = pd.read_csv(backup_path, keep_default_na=False)
+                df = pd.concat([df, backup_df], ignore_index=True) if replace_links else pd.concat([backup_df, df], ignore_index=True)
+            except Exception as e:
+                print(f"Warning: could not read pending_exports.csv: {e}")
+
         extra_sheets: list[dict[str, Any]] = []
         if os.path.exists(abs_output):
             existing_df = pd.read_excel(abs_output, sheet_name=0, keep_default_na=False)
@@ -237,7 +266,7 @@ def export_to_excel(opportunities, output_path, replace_links=None) -> bool:
                     print(f"Replacing {int(stale.sum())} existing row(s) with the new evaluation.")
                 existing_df = existing_df[~stale]
 
-            combined_df = pd.concat([existing_df, df], ignore_index=True)
+            combined_df = pd.concat([df, existing_df], ignore_index=True) if replace_links else pd.concat([existing_df, df], ignore_index=True)
         else:
             combined_df = df.copy()
 
@@ -356,7 +385,14 @@ def apply_excel_formatting(file_path):
                 cell = ws.cell(row=row, column=link_col_idx)
                 if cell.value and isinstance(cell.value, str) and cell.value.startswith("http"):
                     cell.hyperlink = cell.value
-                    cell.style = "Hyperlink"
+                    cell.font = Font(
+                        name=cell.font.name,
+                        size=cell.font.size,
+                        bold=cell.font.bold,
+                        italic=cell.font.italic,
+                        color="0563C1",
+                        underline="single",
+                    )
 
         wb.save(file_path)
     finally:
