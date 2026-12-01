@@ -43,14 +43,23 @@ def _candidate_hashes(keys: Iterable[str]) -> list[str]:
     return hashes
 
 
+_INITIALIZED_DBS: set[str] = set()
+_INIT_LOCK = threading.Lock()
+
+
 def init_db(db_path: str | None = None) -> None:
     path = db_path or config.PROCESSED_SQLITE_DB
-    parent = os.path.dirname(os.path.abspath(path))
+    abs_path = os.path.normcase(os.path.abspath(path))
+    with _INIT_LOCK:
+        if abs_path in _INITIALIZED_DBS and os.path.exists(abs_path):
+            return
+    parent = os.path.dirname(abs_path)
     if parent:
         os.makedirs(parent, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=30.0)
+    conn = sqlite3.connect(abs_path, timeout=30.0)
     try:
         conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA busy_timeout=30000;")
         conn.execute("CREATE TABLE IF NOT EXISTS processed_hashes (hash TEXT PRIMARY KEY)")
         conn.execute(
             "CREATE TABLE IF NOT EXISTS suppressed_hashes "
@@ -59,6 +68,8 @@ def init_db(db_path: str | None = None) -> None:
         conn.commit()
     finally:
         conn.close()
+    with _INIT_LOCK:
+        _INITIALIZED_DBS.add(abs_path)
 
 
 def is_processed_or_suppressed(keys: Iterable[str], db_path: str | None = None) -> bool:
@@ -139,9 +150,10 @@ def _is_pid_alive(pid: int) -> bool:
     if os.name == "nt":
         process_query_limited_info = 0x1000
         still_active = 259
+        error_access_denied = 5
         handle = ctypes.windll.kernel32.OpenProcess(process_query_limited_info, False, pid)
         if not handle:
-            return False
+            return ctypes.windll.kernel32.GetLastError() == error_access_denied
         try:
             exit_code = ctypes.c_ulong()
             if ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
@@ -164,7 +176,8 @@ def _read_lock_info(lock_path: str) -> tuple[int, float]:
             raw = fh.read().strip()
         parts = raw.split(":")
         pid = int(parts[0]) if parts and parts[0].isdigit() else 0
-        ts = float(parts[1]) if len(parts) > 1 else 0.0
+        # Lock token format is "{pid}:{tid}:{timestamp}" (or legacy "{pid}:{timestamp}").
+        ts = float(parts[-1]) if len(parts) > 1 else 0.0
         return pid, ts
     except OSError:
         return 0, 0.0
@@ -261,12 +274,27 @@ def _backlog_lock_path(backlog_path: str) -> str:
 def _read_backlog_unlocked(path: str) -> list[dict[str, Any]]:
     if not os.path.exists(path):
         return []
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-        return data if isinstance(data, list) else []
-    except (OSError, ValueError):
+    with open(path, "r", encoding="utf-8") as fh:
+        raw = fh.read()
+    if not raw.strip():
         return []
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        corrupt_path = f"{path}.corrupt.{int(time.time())}"
+        try:
+            os.replace(path, corrupt_path)
+        except OSError:
+            pass
+        raise ValueError(f"Corrupt backlog JSON quarantined to {corrupt_path}: {exc}") from exc
+    if not isinstance(data, list):
+        corrupt_path = f"{path}.corrupt.{int(time.time())}"
+        try:
+            os.replace(path, corrupt_path)
+        except OSError:
+            pass
+        raise ValueError(f"Backlog JSON must be a list; quarantined to {corrupt_path}")
+    return data
 
 
 def _atomic_write_json(path: str, data: list[dict[str, Any]]) -> None:

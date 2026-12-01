@@ -14,6 +14,12 @@ GEMINI_API_KEY = GEMINI_API_KEYS[0] if GEMINI_API_KEYS else ""
 
 USE_OLLAMA = os.getenv("USE_OLLAMA", "False").lower() in ("true", "1", "yes")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.1")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+_raw_gemini_models = os.getenv(
+    "GEMINI_MODELS",
+    "gemini-2.5-flash,gemini-2.0-flash,gemini-3-flash-preview",
+)
+GEMINI_MODELS = [m.strip() for m in _raw_gemini_models.split(",") if m.strip()]
 
 APPLICANT_PROFILE = """
 * **Name:** Abdulrahman Mohamed Anwar

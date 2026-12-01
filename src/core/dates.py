@@ -234,26 +234,43 @@ def normalize_deadline(
     reference_date: dt.date | None = None,
     prefer_month_first: bool = False,
 ) -> str:
-    parsed = parse_deadline(
-        raw,
-        reference_date=reference_date,
-        prefer_month_first=prefer_month_first,
-    )
-    if parsed is not None:
-        return parsed.isoformat()
-
     if _is_missing(raw):
         return "Unspecified"
+
+    if isinstance(raw, (dt.date, dt.datetime)) or hasattr(raw, "to_pydatetime"):
+        parsed = parse_deadline(
+            raw,
+            reference_date=reference_date,
+            prefer_month_first=prefer_month_first,
+        )
+        return parsed.isoformat() if parsed is not None else "Unspecified"
 
     s = str(raw).strip()
     if not s:
         return "Unspecified"
 
-    if _ROLLING_RE.search(s):
-        return "Rolling"
+    ref = reference_date or dt.date.today()
+    parsed = parse_deadline(
+        raw,
+        reference_date=ref,
+        prefer_month_first=prefer_month_first,
+    )
+
+    if _CLOSED_RE.search(s):
+        low = s.lower().lstrip()
+        if parsed is None or parsed < ref or low.startswith(("closed", "expired", "applications closed", "applications are closed", "no longer accepting", "deadline has passed", "deadline passed")):
+            return "Closed"
+
+    if parsed is not None:
+        if _CLOSED_RE.search(s) and _ROLLING_RE.search(s):
+            return "Closed"
+        return parsed.isoformat()
 
     if _CLOSED_RE.search(s):
         return "Closed"
+
+    if _ROLLING_RE.search(s):
+        return "Rolling"
 
     return "Unspecified"
 
@@ -262,6 +279,13 @@ def normalize_scraped_date(raw: Any, fallback: dt.date | None = None) -> str:
     fb = fallback or dt.date.today()
     parsed = parse_deadline(raw, reference_date=fb)
     if parsed is not None:
+        if isinstance(raw, str) and not re.search(r"\b\d{4}\b", raw) and parsed > fb:
+            candidate = _make_date(fb.year, parsed.month, parsed.day)
+            if candidate is not None and candidate <= fb:
+                return candidate.isoformat()
+            prev = _make_date(fb.year - 1, parsed.month, parsed.day)
+            if prev is not None:
+                return prev.isoformat()
         return parsed.isoformat()
     return fb.isoformat()
 

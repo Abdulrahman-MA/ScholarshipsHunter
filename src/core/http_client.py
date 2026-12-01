@@ -4,7 +4,9 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import html as html_lib
 import http.client
+import ipaddress
 import json
+import os
 import re
 import socket
 import ssl
@@ -200,11 +202,11 @@ def canonicalize_url(url: str) -> str:
     if not path:
         path = "/"
 
-    filtered_qs = [
+    filtered_qs = sorted(
         (k, v)
         for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
         if not k.lower().startswith("utm_") and k.lower() not in _TRACKING_PARAMS
-    ]
+    )
     query = urllib.parse.urlencode(filtered_qs, doseq=True)
 
     return urllib.parse.urlunsplit((scheme, netloc, path, query, ""))
@@ -224,6 +226,60 @@ def is_shortener_url(url: str) -> bool:
     return host in SHORTENER_DOMAINS
 
 
+MAX_RESPONSE_BYTES = 10 * 1024 * 1024  # 10 MiB safety cap per fetch
+
+
+def _insecure_tls_hosts() -> frozenset[str]:
+    raw = os.getenv("HUNTER_INSECURE_TLS_HOSTS", "")
+    return frozenset(h.strip().lower() for h in raw.split(",") if h.strip())
+
+
+def _allows_insecure_tls(url: str) -> bool:
+    try:
+        host = _strip_www(urllib.parse.urlsplit(url).netloc)
+    except ValueError:
+        return False
+    return host in _insecure_tls_hosts()
+
+
+def validate_public_http_url(url: str, allow_loopback: bool = True) -> str:
+    """Validate HTTP(S) URL and block non-HTTP schemes and cloud metadata endpoints."""
+    raw = (url or "").strip()
+    parts = urllib.parse.urlsplit(raw)
+    scheme = parts.scheme.lower()
+    if scheme not in ("http", "https") or not parts.netloc:
+        raise ValueError(f"Unsupported or invalid URL scheme: {url}")
+    host = (parts.hostname or "").strip().lower()
+    if not host:
+        raise ValueError(f"Missing URL host: {url}")
+    if host in ("169.254.169.254", "metadata.google.internal"):
+        raise ValueError(f"Blocked metadata endpoint: {host}")
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_link_local or ip.is_multicast:
+            raise ValueError(f"Blocked link-local/multicast IP: {host}")
+        if not allow_loopback and (ip.is_loopback or ip.is_private or ip.is_reserved):
+            raise ValueError(f"Blocked non-public IP: {host}")
+    except ValueError as exc:
+        if "Blocked" in str(exc):
+            raise
+        if not allow_loopback and host in ("localhost", "localhost.localdomain"):
+            raise ValueError(f"Blocked loopback host: {host}") from exc
+    return raw
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        validate_public_http_url(newurl, allow_loopback=True)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _ssl_context_for(url: str) -> ssl.SSLContext:
+    if _allows_insecure_tls(url):
+        return ssl._create_unverified_context()
+    return ssl.create_default_context()
+
+
 async def _fetch_aiohttp(
     url: str,
     timeout: float,
@@ -233,10 +289,11 @@ async def _fetch_aiohttp(
         total=timeout,
         connect=min(float(timeout), 4.0),
     )
+    ssl_arg = False if _allows_insecure_tls(url) else True
     try:
-        connector = aiohttp.TCPConnector(happy_eyeballs_delay=0.25, ssl=False)
+        connector = aiohttp.TCPConnector(happy_eyeballs_delay=0.25, ssl=ssl_arg)
     except TypeError:
-        connector = aiohttp.TCPConnector(ssl=False)
+        connector = aiohttp.TCPConnector(ssl=ssl_arg)
 
     async with aiohttp.ClientSession(
         connector=connector,
@@ -244,13 +301,21 @@ async def _fetch_aiohttp(
         headers=merged_headers,
     ) as session:
         async with session.get(url, allow_redirects=True, max_redirects=10) as resp:
-            raw_bytes = await resp.read()
+            final_url = validate_public_http_url(str(resp.url), allow_loopback=True)
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in resp.content.iter_chunked(65536):
+                total += len(chunk)
+                if total > MAX_RESPONSE_BYTES:
+                    raise ValueError(f"Response exceeded {MAX_RESPONSE_BYTES} bytes for {final_url}")
+                chunks.append(chunk)
+            raw_bytes = b"".join(chunks)
             encoding = resp.charset or "utf-8"
             try:
                 decoded = raw_bytes.decode(encoding, errors="replace")
             except LookupError:
                 decoded = raw_bytes.decode("utf-8", errors="replace")
-            return str(resp.url), decoded, int(resp.status)
+            return final_url, decoded, int(resp.status)
 
 
 def _happy_eyeballs_create_connection(
@@ -352,24 +417,34 @@ def _fetch_urllib_fallback(
     timeout: float,
     merged_headers: dict[str, str],
 ) -> tuple[str, str, int]:
-    ctx = ssl._create_unverified_context()
-    opener = urllib.request.build_opener(
-        _HappyEyeballsHTTPHandler(),
-        _HappyEyeballsHTTPSHandler(context=ctx),
-    )
+    validate_public_http_url(url, allow_loopback=True)
+    ctx = _ssl_context_for(url)
+    opener = urllib.request.OpenerDirector()
+    opener.add_handler(_HappyEyeballsHTTPHandler())
+    opener.add_handler(_HappyEyeballsHTTPSHandler(context=ctx))
+    opener.add_handler(_SafeRedirectHandler())
+    opener.add_handler(urllib.request.HTTPErrorProcessor())
+    opener.add_handler(urllib.request.HTTPDefaultErrorHandler())
     req = urllib.request.Request(url, headers=merged_headers)
     try:
         with opener.open(req, timeout=timeout) as resp:
-            raw_bytes = resp.read()
+            final_url = validate_public_http_url(resp.geturl(), allow_loopback=True)
+            raw_bytes = resp.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw_bytes) > MAX_RESPONSE_BYTES:
+                raise ValueError(f"Response exceeded {MAX_RESPONSE_BYTES} bytes for {final_url}")
             charset = resp.headers.get_content_charset() or "utf-8"
             try:
                 decoded = raw_bytes.decode(charset, errors="replace")
             except LookupError:
                 decoded = raw_bytes.decode("utf-8", errors="replace")
-            return resp.geturl(), decoded, int(resp.status)
+            return final_url, decoded, int(resp.status)
     except urllib.error.HTTPError as exc:
-        raw_bytes = exc.read()
-        decoded = raw_bytes.decode("utf-8", errors="replace") if raw_bytes else ""
+        raw_bytes = exc.read(MAX_RESPONSE_BYTES)
+        charset = (exc.headers.get_content_charset() if exc.headers else None) or "utf-8"
+        try:
+            decoded = raw_bytes.decode(charset, errors="replace") if raw_bytes else ""
+        except LookupError:
+            decoded = raw_bytes.decode("utf-8", errors="replace") if raw_bytes else ""
         return exc.geturl() or url, decoded, int(exc.code)
 
 
@@ -378,6 +453,7 @@ def fetch_url(
     timeout: float = 20.0,
     headers: dict[str, str] | None = None,
 ) -> tuple[str, str, int]:
+    url = validate_public_http_url(url, allow_loopback=True)
     merged_headers = dict(DEFAULT_HEADERS)
     if headers:
         merged_headers.update(headers)
@@ -391,12 +467,15 @@ def fetch_url(
                 in_running_loop = False
 
             if in_running_loop:
-                with ThreadPoolExecutor(max_workers=1) as pool:
+                pool = ThreadPoolExecutor(max_workers=1)
+                try:
                     future = pool.submit(
                         asyncio.run,
                         _fetch_aiohttp(url, timeout, merged_headers),
                     )
                     final_url, decoded, status = future.result(timeout=timeout + 5.0)
+                finally:
+                    pool.shutdown(wait=False, cancel_futures=True)
             else:
                 final_url, decoded, status = asyncio.run(
                     _fetch_aiohttp(url, timeout, merged_headers)
@@ -414,6 +493,8 @@ def fetch_url(
             except Exception:
                 pass
             return final_url, decoded, status
+        except ValueError:
+            raise
         except Exception:
             pass
 

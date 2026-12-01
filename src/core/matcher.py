@@ -20,12 +20,6 @@ except ImportError:
     HAS_GROQ = False
 
 
-class EligibilityVerdict(BaseModel):
-    is_egypt_eligible: bool
-    gpa_requirement_met: str = Field(description="Yes (Needs <= 3.0) | Borderline | Unknown")
-    language_barrier: str = Field(description="None | IELTS Mandatory | English Certificate Accepted")
-
-
 class OpportunityExtraction(BaseModel):
     match_score: int = Field(description="Score from 0 to 100 based on fit to the Applicant Profile.")
     category: str = Field(
@@ -90,12 +84,12 @@ def clean_scholarship_text(text: str, max_chars: int = 10000) -> str:
     garbage_patterns = [
         r"Share this:.*?(?:\n|$)",
         r"Share on (Facebook|Twitter|WhatsApp|LinkedIn|Pinterest).*?(?:\n|$)",
-        r"Leave a Reply[\s\S]*?(?:Required fields are marked \*|Submit Comment)?",
+        r"Leave a Reply[\s\S]*?(?=\[Official & External Links\]:|$)",
         r"Your email address will not be published\.",
         r"Cookie Policy.*?Privacy Policy",
         r"We use cookies to ensure you get the best experience.*?(?:Accept|Got it|Decline)",
         r"Follow us on (Facebook|Twitter|Instagram|Telegram|YouTube).*?(?:\n|$)",
-        r"Related Posts[\s\S]*?(?:Previous Post|Next Post)?",
+        r"Related Posts[\s\S]*?(?=\[Official & External Links\]:|$)",
     ]
     for pattern in garbage_patterns:
         cleaned = re.sub(pattern, "", cleaned, flags=re.IGNORECASE)
@@ -154,19 +148,41 @@ Message to Analyze:
 """.strip()
 
 
+def _strip_json_fences(raw: str | None) -> str:
+    content = (raw or "").strip()
+    if not content:
+        return ""
+    fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", content, re.IGNORECASE)
+    if fence_match:
+        return fence_match.group(1).strip()
+    return content
+
+
+def _is_rate_limit_error(err: str | None) -> bool:
+    low = (err or "").lower()
+    return any(tok in low for tok in ("429", "503", "quota", "rate limit", "rate_limit", "too many requests", "overloaded"))
+
+
+def _is_auth_or_model_error(err: str | None) -> bool:
+    low = (err or "").lower()
+    return any(tok in low for tok in ("401", "403", "invalid_api_key", "api_key_invalid", "404", "not found", "model_not_found"))
+
+
 def evaluate_opportunity(
-    message_text: str, max_retries: int = 2
+    message_text: str, max_retries: int = 2, allow_ollama: bool = True
 ) -> Tuple[Optional[OpportunityExtraction], Optional[str]]:
     global _active_groq_idx, _active_gemini_idx
 
     message_text = clean_scholarship_text(message_text)
 
-    if getattr(config, "USE_OLLAMA", False):
+    if allow_ollama and getattr(config, "USE_OLLAMA", False):
         print("  [Matcher] Engine: Local Ollama")
         return evaluate_with_ollama(message_text, max_retries)
 
     groq_keys = get_groq_keys()
     gemini_keys = get_gemini_keys()
+    saw_quota_exhaustion = False
+    last_non_quota_err: Optional[str] = None
 
     if groq_keys and HAS_GROQ:
         num_keys = len(groq_keys)
@@ -186,14 +202,21 @@ def evaluate_opportunity(
                 time.sleep(1.5)
                 return opp, None
 
-            if err and ("429" in err or "quota" in err.lower() or "limit" in err.lower()):
+            if _is_rate_limit_error(err):
+                saw_quota_exhaustion = True
                 print(f"  [!] Groq Key {idx + 1}/{num_keys} ({mask_key(api_key)}) hit daily/minute quota.")
                 if attempt_offset < num_keys - 1:
                     print("  Cycling to next available Groq key...")
                 continue
-            print(f"  [!] Groq evaluation error: {err}")
 
-        print("  [!] All Groq keys in rotation pool exhausted. Cascading to Gemini API...")
+            last_non_quota_err = err
+            print(f"  [!] Groq evaluation error: {err}")
+            if not _is_auth_or_model_error(err):
+                # Deterministic content/validation error: do not burn remaining keys on identical input.
+                break
+
+        if saw_quota_exhaustion:
+            print("  [!] Groq keys exhausted. Cascading to Gemini API...")
 
     if gemini_keys:
         num_gemini = len(gemini_keys)
@@ -213,10 +236,22 @@ def evaluate_opportunity(
                 time.sleep(1.5)
                 return opp, None
 
-            if err and ("429" in err or "503" in err or "quota" in err.lower()):
+            if _is_rate_limit_error(err):
+                saw_quota_exhaustion = True
                 print(f"  [!] Gemini Key {g_idx + 1}/{num_gemini} reached rate limit. Cycling...")
                 continue
 
+            last_non_quota_err = err
+            if not _is_auth_or_model_error(err):
+                return None, err or "Gemini evaluation failed."
+
+        if saw_quota_exhaustion:
+            return None, "All Groq and Gemini API keys exhausted."
+        return None, last_non_quota_err or "Evaluation failed across configured API keys."
+
+    if last_non_quota_err and not saw_quota_exhaustion:
+        return None, last_non_quota_err
+    if saw_quota_exhaustion:
         return None, "All Groq and Gemini API keys exhausted."
     return None, "No API keys configured."
 
@@ -248,15 +283,12 @@ def evaluate_with_ollama(
     for _ in range(max_retries):
         try:
             with urllib.request.urlopen(req, timeout=40) as response:
-                result = json.loads(response.read().decode())
-                content = result["message"]["content"].strip()
-                if content.startswith("```json"):
-                    content = content[7:]
-                if content.startswith("```"):
-                    content = content[3:]
-                if content.endswith("```"):
-                    content = content[:-3]
-                return OpportunityExtraction.model_validate_json(content.strip()), None
+                result = json.loads(response.read().decode("utf-8", errors="replace"))
+                raw_content = ((result.get("message") or {}).get("content")) if isinstance(result, dict) else ""
+                content = _strip_json_fences(raw_content)
+                if not content:
+                    raise ValueError("Empty response content from Ollama")
+                return OpportunityExtraction.model_validate_json(content), None
         except Exception as e:
             last_error = str(e)
             if "10061" in last_error or "refused" in last_error:
@@ -275,28 +307,25 @@ def evaluate_with_groq(
         return None, f"Groq client init failed: {e}"
 
     prompt = build_evaluation_prompt(message_text, include_schema=True)
+    model_name = getattr(config, "GROQ_MODEL", "openai/gpt-oss-120b")
 
     last_error = ""
     for _ in range(max_retries):
         try:
             completion = client.chat.completions.create(
-                model="openai/gpt-oss-120b",
+                model=model_name,
                 messages=[{"role": "user", "content": prompt}],
                 response_format={"type": "json_object"},
             )
-            content = completion.choices[0].message.content.strip()
+            raw_content = completion.choices[0].message.content if completion.choices else None
+            content = _strip_json_fences(raw_content)
+            if not content:
+                raise ValueError("Empty response content from Groq")
 
-            if content.startswith("```json"):
-                content = content[7:]
-            if content.startswith("```"):
-                content = content[3:]
-            if content.endswith("```"):
-                content = content[:-3]
-
-            return OpportunityExtraction.model_validate_json(content.strip()), None
+            return OpportunityExtraction.model_validate_json(content), None
         except Exception as e:
             last_error = str(e)
-            if "429" in last_error or "limit" in last_error.lower():
+            if _is_rate_limit_error(last_error) or _is_auth_or_model_error(last_error):
                 return None, last_error
             time.sleep(2)
 
@@ -317,12 +346,17 @@ def evaluate_with_gemini(
 
     prompt = build_evaluation_prompt(message_text, include_schema=False)
 
-    candidate_models = [
-        "gemini-3.6-flash",
-        "gemini-3.5-flash-lite",
-        "gemini-3.5-flash",
-        "gemini-3-flash-preview",
-    ]
+    candidate_models = list(
+        getattr(
+            config,
+            "GEMINI_MODELS",
+            [
+                "gemini-2.5-flash",
+                "gemini-2.0-flash",
+                "gemini-3-flash-preview",
+            ],
+        )
+    )
     last_error = ""
 
     for model_name in candidate_models:
@@ -336,15 +370,26 @@ def evaluate_with_gemini(
                         "response_schema": OpportunityExtraction,
                     },
                 )
-                return OpportunityExtraction.model_validate_json(response.text), None
+                raw_text = _strip_json_fences(getattr(response, "text", None))
+                if not raw_text:
+                    raise ValueError(f"Empty response text from Gemini model {model_name}")
+                return OpportunityExtraction.model_validate_json(raw_text), None
             except Exception as e:
                 last_error = str(e)
-                if "503" in last_error or "429" in last_error:
+                low = last_error.lower()
+                if "401" in low or "403" in low or "api_key_invalid" in low or "api key not valid" in low:
+                    return None, last_error
+                if _is_rate_limit_error(last_error):
                     if attempt < max_retries - 1:
                         print(f"    [Gemini {model_name}] Busy / Rate limit. Waiting 5s before retry...")
                         time.sleep(5)
                         continue
                     break
-                return None, last_error
+                if "404" in low or "not found" in low or "not supported" in low:
+                    break
+                if attempt < max_retries - 1:
+                    time.sleep(2)
+                    continue
+                break
 
     return None, last_error

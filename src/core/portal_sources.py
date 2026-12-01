@@ -1,7 +1,7 @@
 import json
 import os
 from copy import deepcopy
-from core import config
+from . import config
 
 DEFAULT_PORTALS = {
     "fullyscholarships": {
@@ -105,8 +105,8 @@ def load_portals(path: str | None = None) -> dict[str, dict]:
                         merged.setdefault("name", key)
                         merged.setdefault("enabled", True)
                         portals[key] = merged
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[!] Warning: failed to load portal registry {target}: {exc}")
     return portals
 
 
@@ -120,8 +120,8 @@ def load_seed_links(path: str | None = None) -> list[str]:
                     cleaned = line.strip()
                     if cleaned and cleaned.lower().startswith(("http://", "https://")) and cleaned not in urls:
                         urls.append(cleaned)
-        except Exception:
-            pass
+        except Exception as exc:
+            print(f"[!] Warning: failed to read seed links {target}: {exc}")
     if urls:
         return urls
     return list(DEFAULT_SEED_LINKS)
