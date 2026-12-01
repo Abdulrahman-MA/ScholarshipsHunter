@@ -30,6 +30,7 @@ data/*.lock
 # Temporary Runtime Queues & Backups
 data/dead_letter_queue.jsonl
 data/scraped_backlog.json
+data/pending_exports.csv
 data/last_daily_run.txt
 data/*.log
 *.log
