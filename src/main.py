@@ -1,306 +1,270 @@
 import argparse
+import datetime
+import json
 import os
+import re
+import subprocess
 import sys
 import time
 
-if hasattr(sys.stdout, 'reconfigure'):
+if hasattr(sys.stdout, "reconfigure"):
     try:
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
 
-from core import config
-from scrapers.whatsapp import parse_whatsapp_export, parse_playwright_live
-from core.matcher import evaluate_opportunity
-from core.exporter import export_to_excel
-from dotenv import load_dotenv
+SRC_DIR = os.path.dirname(os.path.abspath(__file__))
+if SRC_DIR not in sys.path:
+    sys.path.insert(0, SRC_DIR)
 
-def main():
+from dotenv import load_dotenv
+from core import config, dates, exporter, http_client, queue_store
+from core.matcher import evaluate_opportunity
+
+AGGREGATOR_HOSTS = (
+    "fullyscholarships.com",
+    "globalgleaning.com",
+    "brightscholarship.com",
+    "scholarshipscorner.website",
+    "opportunitiescorners.com",
+    "premium-essay-writers.com",
+    "euromagopportunities.org",
+    "hussainsilat.com",
+    "opportunitygenie.org",
+    "tinyurl.com",
+    "bit.ly",
+    "t.co",
+    "cutt.ly",
+    "rb.gy",
+    "is.gd",
+    "ow.ly",
+    "buff.ly",
+    "shorturl.at",
+    "lnkd.in",
+)
+
+TRANSIENT_ERROR_TOKENS = (
+    "no api keys",
+    "exhausted",
+    "429",
+    "503",
+    "quota",
+    "limit",
+    "timeout",
+    "timed out",
+    "connection",
+    "refused",
+)
+
+
+def _is_aggregator_url(url: str) -> bool:
+    if not url or not url.startswith(("http://", "https://")):
+        return False
+    low = url.lower()
+    return any(host in low for host in AGGREGATOR_HOSTS)
+
+
+def _enrich_application_link(opp, msg: dict) -> None:
+    current = (getattr(opp, "application_link", "") or "").strip()
+    official = (msg.get("official_link") or "").strip()
+    source_link = (msg.get("link") or "").strip()
+    if official.startswith(("http://", "https://")):
+        if current in ("", "Unspecified", "N/A") or _is_aggregator_url(current):
+            opp.application_link = official
+            return
+        if source_link.startswith(("http://", "https://")) and (
+            http_client.canonicalize_url(current) == http_client.canonicalize_url(source_link)
+        ):
+            opp.application_link = official
+            return
+    if current in ("", "Unspecified", "N/A") and source_link.startswith(("http://", "https://")):
+        opp.application_link = source_link
+
+
+def _collect_msg_keys(msg: dict) -> list[str]:
+    keys = []
+    for candidate in (
+        msg.get("text", ""),
+        msg.get("link", ""),
+        *(msg.get("extra_hashes") or []),
+    ):
+        if isinstance(candidate, str) and candidate.strip():
+            keys.append(candidate.strip())
+    return keys
+
+
+def _flush_evaluated(evaluated_opps: list[dict]) -> bool:
+    if not evaluated_opps:
+        return True
+    saved = exporter.export_to_excel(evaluated_opps, config.OUTPUT_EXCEL_FILE)
+    if not saved:
+        print("\n[!] Failed to export batch to Excel. Evaluated items remain safely in backlog.")
+        return False
+    for item in evaluated_opps:
+        raw_msg = item["msg"]
+        saved_opp = item["opp"]
+        processed_keys = []
+        for candidate in (
+            raw_msg.get("text", ""),
+            raw_msg.get("link", ""),
+            raw_msg.get("official_link", ""),
+            getattr(saved_opp, "application_link", ""),
+            *(raw_msg.get("extra_hashes") or []),
+        ):
+            if isinstance(candidate, str) and candidate.strip() and candidate.strip() not in ("Unspecified", "N/A"):
+                processed_keys.append(candidate.strip())
+        queue_store.mark_processed(processed_keys)
+        queue_store.remove_from_backlog(_collect_msg_keys(raw_msg))
+    evaluated_opps.clear()
+    return True
+
+
+def main() -> int:
     load_dotenv()
-    
-    parser = argparse.ArgumentParser(description="WhatsApp Scholarship Filter")
-    parser.add_argument("--mode", type=str, choices=["file", "live", "backlog"], default="file", help="Ingestion mode")
-    parser.add_argument("--file", type=str, default=config.RAW_MESSAGES_FILE, help="Path to raw WhatsApp chat export")
-    parser.add_argument("--channel", type=str, default="all", help="Channel name or 'all' for live Playwright scraping")
-    parser.add_argument("--limit", type=int, default=0, help="Maximum number of recent messages to process")
-    
+
+    parser = argparse.ArgumentParser(description="ScholarshipsHunter Portal & Backlog Evaluator")
+    parser.add_argument("--mode", type=str, choices=["backlog", "portals"], default="backlog", help="Execution mode")
+    parser.add_argument("--limit", type=int, default=0, help="Maximum number of backlog items to evaluate (0 = all)")
     args = parser.parse_args()
 
-    # Make sure data dir exists
     os.makedirs(config.DATA_DIR, exist_ok=True)
-    
-    if not config.GEMINI_API_KEY and not os.getenv("GEMINI_API_KEY"):
-        print("WARNING: GEMINI_API_KEY is not set. Please set it in config.py, .env, or as an environment variable.")
-        
-    import json
-    
-    BACKLOG_FILE = os.path.join(config.DATA_DIR, "scraped_backlog.json")
-    
-    # 1. Load the active queue (messages that failed to evaluate last time, or are totally new)
-    queue = []
-    if os.path.exists(BACKLOG_FILE):
-        with open(BACKLOG_FILE, 'r', encoding='utf-8') as f:
-            try:
-                queue = json.load(f)
-                print(f"Loaded {len(queue)} pending messages from the local backlog queue.")
-            except:
-                pass
-                
-    # 2. Extract new messages (unless we just want to process the backlog)
-    messages = []
-    if args.mode == "live":
-        messages = parse_playwright_live(args.channel, args.limit)
-    elif args.mode == "file":
-        print(f"Reading from file: {args.file}")
-        messages = parse_whatsapp_export(args.file)
-    elif args.mode == "backlog":
-        print("Skipping ingestion. Processing strictly from the backlog queue.")
-        
-    # 3. Add any new live messages to the queue
-    existing_texts = {m.get("text", "") for m in queue}
-    new_count = 0
-    for msg in messages:
-        text = msg.get("text", "")
-        if text and text not in existing_texts:
-            queue.append(msg)
-            existing_texts.add(text)
-            new_count += 1
-            
-    if new_count > 0:
-        print(f"Added {new_count} newly scraped messages to the evaluation queue.")
-        with open(BACKLOG_FILE, 'w', encoding='utf-8') as f:
-            json.dump(queue, f, indent=4, ensure_ascii=False)
-            
-    if not queue:
-        print("No pending messages in the queue to evaluate.")
-        return
-        
-    LOCK_FILE = os.path.join(config.DATA_DIR, "backlog_evaluation.lock")
-    
-    # Check if another process is actively evaluating the backlog
-    if os.path.exists(LOCK_FILE):
-        try:
-            with open(LOCK_FILE, 'r') as f:
-                lock_data = f.read().strip()
-            lock_pid = int(lock_data.split(':')[0]) if ':' in lock_data else 0
-            lock_time = float(lock_data.split(':')[1]) if ':' in lock_data else 0
-            
-            # Check if process is still running on Windows
-            import ctypes
-            h = ctypes.windll.kernel32.OpenProcess(0x1000, False, lock_pid)
-            is_alive = bool(h)
-            if h:
-                ctypes.windll.kernel32.CloseHandle(h)
-                
-            if is_alive and (time.time() - lock_time < 1800):
-                print(f"\n  [!] Another terminal/process (PID {lock_pid}) is already actively evaluating the backlog.")
-                print("  [!] Skipping duplicate evaluation to save tokens and prevent collisions.")
-                print("  [!] You can safely let the other window finish.")
-                return
-            else:
-                try:
-                    os.remove(LOCK_FILE)
-                except:
-                    pass
-        except Exception:
-            pass
-            
-    # Acquire lock
-    try:
-        with open(LOCK_FILE, 'w') as f:
-            f.write(f"{os.getpid()}:{time.time()}")
-    except:
-        pass
-        
-    print(f"Total messages in queue ready for AI evaluation: {len(queue)}")
-    
-    # 4. Evaluate the queue
-    import hashlib
-    import sqlite3
-    def get_text_hash(t):
-        return hashlib.md5(t.strip().encode('utf-8')).hexdigest()
-        
-    evaluated_opps = []
-    remaining_queue = list(queue) # We make a copy so we can safely remove items while looping
-    
-    conn = sqlite3.connect(config.PROCESSED_SQLITE_DB, timeout=30.0)
-    cursor = conn.cursor()
-    cursor.execute('''CREATE TABLE IF NOT EXISTS processed_hashes (hash TEXT PRIMARY KEY)''')
-    
-    try:
-        for idx, msg in enumerate(queue):
-            text = msg.get("text", "")
-            # Basic filter
-            if len(text.split()) < 10:
-                if msg in remaining_queue:
-                    remaining_queue.remove(msg) # Discard it permanently from the queue
-                continue
-                
-            # Pre-evaluation check: has another terminal already evaluated and saved this?
-            msg_hash = get_text_hash(text)
-            cursor.execute("SELECT 1 FROM processed_hashes WHERE hash = ?", (msg_hash,))
-            if cursor.fetchone():
-                title_preview = msg.get("title", "") or msg.get("opportunity_title", "")
-                print(f"  [{idx + 1}/{len(queue)}] Already evaluated & saved in database. Skipping '{title_preview[:40]}'...")
-                if msg in remaining_queue:
-                    remaining_queue.remove(msg)
-                continue
-                
-            # Ingestion Deep Check: If the message is a short teaser with an external URL,
-            # hydrate the full webpage content before sending to the AI so we never do dummy evaluations.
-            eval_text = text
-            if len(text.split()) < 75:
-                import re, urllib.request
-                urls = re.findall(r'https?://[^\s<>"]+|www\.[^\s<>"]+', text)
-                if urls:
-                    target_url = urls[0].rstrip('.,;:)')
-                    try:
-                        req = urllib.request.Request(
-                            target_url,
-                            headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
-                        )
-                        with urllib.request.urlopen(req, timeout=10) as response:
-                            html = response.read().decode('utf-8', errors='ignore')
-                            cleaned = re.sub(r'<script.*?</script>', '', html, flags=re.DOTALL | re.IGNORECASE)
-                            cleaned = re.sub(r'<style.*?</style>', '', cleaned, flags=re.DOTALL | re.IGNORECASE)
-                            cleaned = re.sub(r'<[^>]+>', ' ', cleaned)
-                            cleaned = ' '.join(cleaned.split())
-                            if len(cleaned) > 200:
-                                print(f"  -> Hydrated full webpage text ({len(cleaned[:10000])} chars) from destination URL.")
-                                eval_text = f"{text}\n\n[Full Webpage Text from {target_url}]:\n{cleaned[:10000]}"
-                                msg["deep_checked"] = "Yes"
-                    except Exception:
-                        pass
-            else:
-                # Full forum / portal announcements already contain full detailed eligibility & criteria
-                msg["deep_checked"] = "Yes"
+    queue_store.init_db()
 
-            print(f"Evaluating message {idx + 1}/{len(queue)}...")
-            opp, error_msg = evaluate_opportunity(eval_text)
-            
-            if opp:
-                # The AI successfully extracted it!
-                evaluated_opps.append({"opp": opp, "msg": msg})
-                
-                # 3. Batch Saving (Auto-save every 3 items for frequent disk sync)
-                if len(evaluated_opps) >= 3:
-                    print("\n[Auto-Save] Saving batch to Excel & SQLite...")
-                    try:
-                        export_to_excel(evaluated_opps, config.OUTPUT_EXCEL_FILE)
-                        
-                        save_conn = sqlite3.connect(config.PROCESSED_SQLITE_DB, timeout=30.0)
-                        save_cursor = save_conn.cursor()
-                        save_cursor.execute('''CREATE TABLE IF NOT EXISTS processed_hashes (hash TEXT PRIMARY KEY)''')
-                        
-                        for item in evaluated_opps:
-                            raw_msg = item["msg"]
-                            opp = item["opp"]
-                            item_hash = get_text_hash(raw_msg.get("text", ""))
-                            save_cursor.execute("INSERT OR IGNORE INTO processed_hashes (hash) VALUES (?)", (item_hash,))
-                            
-                            link_val = raw_msg.get("link") or getattr(opp, "application_link", None)
-                            if link_val and isinstance(link_val, str) and link_val.startswith('http'):
-                                save_cursor.execute("INSERT OR IGNORE INTO processed_hashes (hash) VALUES (?)", (get_text_hash(link_val.strip()),))
-                                
-                            if raw_msg in remaining_queue:
-                                remaining_queue.remove(raw_msg)
-                        
-                        save_conn.commit()
-                        save_conn.close()
-                                    
-                        with open(BACKLOG_FILE, 'w', encoding='utf-8') as f:
-                            json.dump(remaining_queue, f, indent=4, ensure_ascii=False)
-                            
-                        evaluated_opps.clear() 
-                        print("Batch successfully secured and RAM cleared.")
-                    except Exception as e:
-                        print(f"\n[!] Failed to save Excel! (Is the file open?). Error: {e}")
-                        print("Data remains safely in your backlog queue for next time.")
-                        break # Stop the loop so we don't keep failing
-            else:
-                print(f"API failed. Moving message to Dead Letter Queue (DLQ)...")
-                
-                import datetime
-                failed_msg = {
-                    "timestamp": datetime.datetime.now().isoformat(),
-                    "source": msg.get("sender", "Unknown"),
-                    "raw_text": text,
-                    "error_reason": error_msg or "Unknown API Error"
-                }
-                
-                # Append to DLQ file
-                with open(config.DLQ_FILE, 'a', encoding='utf-8') as f:
-                    f.write(json.dumps(failed_msg, ensure_ascii=False) + '\n')
-                
-                # We also mark it in the processed DB so the scraper ignores it in the future
-                import sqlite3
-                conn = sqlite3.connect(config.PROCESSED_SQLITE_DB)
-                cursor = conn.cursor()
-                cursor.execute('''CREATE TABLE IF NOT EXISTS processed_hashes (hash TEXT PRIMARY KEY)''')
-                cursor.execute("INSERT OR IGNORE INTO processed_hashes (hash) VALUES (?)", (get_text_hash(text),))
-                conn.commit()
-                conn.close()
-                
-                # Finally, remove from backlog so it doesn't clog future runs
-                if msg in remaining_queue:
-                    remaining_queue.remove(msg)
-                with open(BACKLOG_FILE, 'w', encoding='utf-8') as f:
-                    json.dump(remaining_queue, f, indent=4, ensure_ascii=False)
-                    
-            # Pace the API calls
-            time.sleep(2)
-            
-    except KeyboardInterrupt:
-        print("\n[!] Script manually stopped by user. Saving current progress...")
-    except Exception as e:
-        print(f"\n[!] An unexpected error occurred: {e}")
-    finally:
-        # Export whatever is left in the list (e.g. the last 5 messages that didn't make a full batch of 10)
-        if evaluated_opps:
-            print(f"\nExporting final batch of {len(evaluated_opps)} opportunities to {config.OUTPUT_EXCEL_FILE}...")
+    if args.mode == "portals":
+        portal_script = os.path.join(SRC_DIR, "scrapers", "portal_feeds.py")
+        print("[Mode: portals] Harvesting configured portals and seed links before evaluation...")
+        subprocess.run(
+            [sys.executable, portal_script, "--portal", "all", "--pages", "2", "--include-seeds", "--no-eval"],
+            check=False,
+        )
+
+    lock_path = os.path.join(config.DATA_DIR, "backlog_evaluation.lock")
+    try:
+        with queue_store.acquire_file_lock(lock_path, timeout=5.0):
+            queue = queue_store.load_backlog()
+            if not queue:
+                print("No pending messages in the backlog queue to evaluate.")
+                return 0
+
+            print(f"Loaded {len(queue)} pending item(s) from the backlog queue.")
+            evaluated_opps: list[dict] = []
+            eval_attempts = 0
+
             try:
-                export_to_excel(evaluated_opps, config.OUTPUT_EXCEL_FILE)
-                
-                import sqlite3
-                conn = sqlite3.connect(config.PROCESSED_SQLITE_DB)
-                cursor = conn.cursor()
-                cursor.execute('''CREATE TABLE IF NOT EXISTS processed_hashes (hash TEXT PRIMARY KEY)''')
-                
-                for item in evaluated_opps:
-                    raw_msg = item["msg"]
-                    opp = item["opp"]
-                    msg_hash = get_text_hash(raw_msg.get("text", ""))
-                    cursor.execute("INSERT OR IGNORE INTO processed_hashes (hash) VALUES (?)", (msg_hash,))
-                    
-                    link_val = raw_msg.get("link") or getattr(opp, "application_link", None)
-                    if link_val and isinstance(link_val, str) and link_val.startswith('http'):
-                        cursor.execute("INSERT OR IGNORE INTO processed_hashes (hash) VALUES (?)", (get_text_hash(link_val.strip()),))
-                        
-                    if raw_msg in remaining_queue:
-                        remaining_queue.remove(raw_msg)
-                        
-                conn.commit()
-                conn.close()
-                print("Data safely saved! You can close the terminal.")
-            except Exception as e:
-                print(f"\n[!] Failed to save final Excel! (Is the file open?). Error: {e}")
-                print("Data remains safely in your backlog queue for next time.")
-        else:
-            print("\nAll batches safely saved. Run complete!")
-            
-        # ALWAYS safely persist remaining non-evaluated queue back to disk (Fault-Tolerant Fallback)
-        try:
-            with open(BACKLOG_FILE, 'w', encoding='utf-8') as f:
-                json.dump(remaining_queue, f, indent=4, ensure_ascii=False)
-        except Exception as e:
-            print(f"  [!] Failed to update backlog file: {e}")
-            
-        # Clean up backlog process lock so subsequent runs can start cleanly
-        try:
-            if os.path.exists(LOCK_FILE):
-                os.remove(LOCK_FILE)
-        except Exception:
-            pass
+                for idx, msg in enumerate(queue):
+                    text = msg.get("text", "")
+                    msg_keys = _collect_msg_keys(msg)
+
+                    if len(text.split()) < 10:
+                        if msg_keys:
+                            queue_store.remove_from_backlog(msg_keys)
+                        continue
+
+                    if msg_keys and queue_store.is_processed_or_suppressed(msg_keys):
+                        title_preview = msg.get("title", "") or msg.get("opportunity_title", "")
+                        print(f"  [{idx + 1}/{len(queue)}] Already processed or suppressed. Skipping '{title_preview[:40]}'...")
+                        queue_store.remove_from_backlog(msg_keys)
+                        continue
+
+                    raw_deadline = msg.get("deadline")
+                    if raw_deadline and dates.is_deadline_expired(raw_deadline):
+                        print(f"  [{idx + 1}/{len(queue)}] Expired deadline ({raw_deadline}). Suppressing and skipping.")
+                        if msg_keys:
+                            queue_store.mark_suppressed(msg_keys, reason="expired_pre_eval")
+                            queue_store.remove_from_backlog(msg_keys)
+                        continue
+
+                    if args.limit > 0 and eval_attempts >= args.limit:
+                        print(f"\nReached evaluation cap (--limit={args.limit}). Stopping cleanly.")
+                        break
+
+                    eval_text = text
+                    if len(text.split()) < 75:
+                        target_url = (msg.get("link") or "").strip()
+                        if not target_url.startswith(("http://", "https://")):
+                            urls = re.findall(r'https?://[^\s<>"]+|www\.[^\s<>"]+', text)
+                            if urls:
+                                target_url = urls[0].rstrip(".,;:)")
+                                if target_url.startswith("www."):
+                                    target_url = f"https://{target_url}"
+                        if target_url.startswith(("http://", "https://")):
+                            try:
+                                final_url, html_str, status = http_client.fetch_url(target_url, timeout=20.0)
+                                if status < 400 and html_str:
+                                    extracted = http_client.extract_article_content_and_links(html_str, final_url)
+                                    extracted_text = extracted.get("text", "")
+                                    if len(extracted_text) > 200:
+                                        print(f"  -> Hydrated full webpage text ({len(extracted_text[:10000])} chars) from {final_url}.")
+                                        eval_text = f"{text}\n\n[Full Webpage Text from {final_url}]:\n{extracted_text[:10000]}"
+                                        msg["deep_checked"] = "Yes"
+                                        official_links = extracted.get("official_links") or []
+                                        if official_links and not msg.get("official_link"):
+                                            msg["official_link"] = official_links[0]
+                                        if final_url and final_url != target_url:
+                                            extras = list(msg.get("extra_hashes") or [])
+                                            if final_url not in extras:
+                                                extras.append(final_url)
+                                                msg["extra_hashes"] = extras
+                            except Exception:
+                                pass
+                    else:
+                        msg["deep_checked"] = "Yes"
+
+                    print(f"Evaluating item {idx + 1}/{len(queue)}...")
+                    eval_attempts += 1
+                    opp, error_msg = evaluate_opportunity(eval_text)
+
+                    if opp:
+                        _enrich_application_link(opp, msg)
+                        opp.deadline = dates.normalize_deadline(opp.deadline)
+                        evaluated_opps.append({"opp": opp, "msg": msg})
+
+                        if len(evaluated_opps) >= 5:
+                            print("\n[Auto-Save] Saving batch to Excel & SQLite...")
+                            if not _flush_evaluated(evaluated_opps):
+                                break
+                            print("Batch successfully secured.")
+                    else:
+                        err_lower = (error_msg or "").lower()
+                        is_transient = (not error_msg) or any(tok in err_lower for tok in TRANSIENT_ERROR_TOKENS)
+                        if is_transient:
+                            print(f"\n[!] API/Config limitation: {error_msg or 'Unknown transient error'}")
+                            print("[!] Preserving all remaining backlog items for the next run.")
+                            _flush_evaluated(evaluated_opps)
+                            break
+
+                        print(f"  [!] Permanent content error ({error_msg}). Moving item to DLQ...")
+                        failed_msg = {
+                            "timestamp": datetime.datetime.now().isoformat(),
+                            "source": msg.get("source", msg.get("sender", "Unknown")),
+                            "link": msg.get("link", ""),
+                            "raw_text": text,
+                            "error_reason": error_msg,
+                        }
+                        with open(config.DLQ_FILE, "a", encoding="utf-8") as f:
+                            f.write(json.dumps(failed_msg, ensure_ascii=False) + "\n")
+                        if msg_keys:
+                            queue_store.remove_from_backlog(msg_keys)
+
+                    time.sleep(2)
+            except KeyboardInterrupt:
+                print("\n[!] Script manually stopped by user. Saving current progress...")
+            except Exception as exc:
+                print(f"\n[!] Unexpected evaluation error: {exc}")
+            finally:
+                if evaluated_opps:
+                    print(f"\nExporting final batch of {len(evaluated_opps)} opportunities to {config.OUTPUT_EXCEL_FILE}...")
+                    if _flush_evaluated(evaluated_opps):
+                        print("Data safely saved.")
+                else:
+                    print("\nBacklog run complete.")
+    except (TimeoutError, BlockingIOError):
+        print("\n  [!] Another process is already actively evaluating the backlog.")
+        print("  [!] Skipping duplicate evaluation to save tokens and prevent collisions.")
+        return 0
+
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

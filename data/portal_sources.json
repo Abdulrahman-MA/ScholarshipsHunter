@@ -1,0 +1,72 @@
+{
+  "fullyscholarships": {
+    "key": "fullyscholarships",
+    "name": "Fully Scholarships",
+    "base_url": "https://fullyscholarships.com",
+    "mode": "wp_rest",
+    "categories": "133,4002,4003,138,141,4081,137",
+    "exclude_categories": "",
+    "rss": "https://fullyscholarships.com/feed/",
+    "enabled": true
+  },
+  "globalgleaning": {
+    "key": "globalgleaning",
+    "name": "Global Gleaning",
+    "base_url": "https://globalgleaning.com",
+    "mode": "wp_rest",
+    "categories": "41,42,24",
+    "exclude_categories": "44,43,45",
+    "rss": "https://globalgleaning.com/feed/",
+    "enabled": true
+  },
+  "brightscholarship": {
+    "key": "brightscholarship",
+    "name": "Bright Scholarship",
+    "base_url": "https://brightscholarship.com",
+    "mode": "wp_rest",
+    "categories": "15,929,16,13,8,18",
+    "exclude_categories": "",
+    "rss": "https://brightscholarship.com/feed/",
+    "enabled": true
+  },
+  "scholarshipscorner": {
+    "key": "scholarshipscorner",
+    "name": "Scholarships Corner",
+    "base_url": "https://scholarshipscorner.website",
+    "mode": "wp_rest",
+    "categories": "27,28,2,84,2027,87",
+    "exclude_categories": "",
+    "rss": "https://scholarshipscorner.website/feed/",
+    "enabled": true
+  },
+  "opportunitiescorners": {
+    "key": "opportunitiescorners",
+    "name": "Opportunities Corners",
+    "base_url": "https://opportunitiescorners.com",
+    "mode": "wp_rest",
+    "categories": "",
+    "exclude_categories": "",
+    "rss": "https://opportunitiescorners.com/feed/",
+    "enabled": true
+  },
+  "premium_essay_writers": {
+    "key": "premium_essay_writers",
+    "name": "Premium Essay Writers",
+    "base_url": "https://www.premium-essay-writers.com",
+    "mode": "sitemap_xml",
+    "sitemap": "https://www.premium-essay-writers.com/sitemap.xml",
+    "section_paths": ["/scholarships", "/scholarship-updates", "/internships"],
+    "url_filter": ["/scholarships/", "/scholarship-updates/", "/internships/"],
+    "enabled": true
+  },
+  "euromag": {
+    "key": "euromag",
+    "name": "EuroMag Opportunities",
+    "base_url": "https://www.euromagopportunities.org",
+    "mode": "sitemap_xml",
+    "sitemap": "https://www.euromagopportunities.org/sitemap.xml",
+    "section_paths": ["/scholarships", "/internships", "/exchange-programs"],
+    "url_filter": ["/scholarships/", "/internships/", "/exchange-programs/"],
+    "enabled": true
+  }
+}

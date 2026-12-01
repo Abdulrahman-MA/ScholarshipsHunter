@@ -1,8 +1,3 @@
-"""Task registry and subprocess manager for the desktop app.
-
-Commands and default arguments mirror HunterMenu.bat. Scripts run with the
-repo's Python, cwd set to the repo root, and an argument list (no shell).
-"""
 from __future__ import annotations
 
 import csv
@@ -34,7 +29,7 @@ IS_WIN = os.name == "nt"
 CREATE_NO_WINDOW = 0x08000000 if IS_WIN else 0
 CREATE_NEW_CONSOLE = 0x00000010 if IS_WIN else 0
 
-_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$", re.IGNORECASE)
+_SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,79}(?:,[a-z0-9][a-z0-9_-]{0,79})*$", re.IGNORECASE)
 _URL = re.compile(r"^https?://\S+$", re.IGNORECASE)
 _ERR = re.compile(r"error|fail|traceback|exception|fatal|critical", re.IGNORECASE)
 _WARN = re.compile(r"\b429\b|warn|rate.?limit|quota", re.IGNORECASE)
@@ -46,7 +41,7 @@ class Arg:
     name: str
     label: str
     default: str
-    kind: str = "text"  # int | slug | url
+    kind: str = "text"
 
 
 @dataclass(frozen=True)
@@ -54,16 +49,18 @@ class Task:
     key: str
     name: str
     method: str
-    argv: Callable[[dict], list]  # first item is the script path relative to repo root
+    argv: Callable[[dict], list]
     args: tuple = ()
-    console: bool = False  # runs in its own console window (no log capture)
+    console: bool = False
     stdin: Callable[[dict], str] | None = None
 
 
 TASKS: dict[str, Task] = {t.key: t for t in [
-    Task("whatsapp", "WhatsApp channels", "Live browser",
-         lambda a: ["src/main.py", "--mode", "live", "--channel", "all", "--limit", a["limit"]],
-         (Arg("limit", "Messages per channel", "25", "int"),)),
+    Task("portals", "Scholarship Portals (7 Sites + Seeds)", "WP REST / Sitemap / RSS",
+         lambda a: ["src/scrapers/portal_feeds.py", "--portal", a["portal"], "--pages", a["pages"], "--per-page", a["per_page"], "--include-seeds"],
+         (Arg("portal", "Portal key or 'all'", "all", "slug"), Arg("pages", "Pages per portal", "2", "int"), Arg("per_page", "Posts per page", "25", "int"))),
+    Task("genie", "OpportunityGenie Catalog", "Fast JSON API",
+         lambda a: ["src/scrapers/opportunitygenie.py"]),
     Task("catch", "Catch That Scholarship", "Fast JSON",
          lambda a: ["src/scrapers/catchthatscholarship.py"]),
     Task("gss", "GradSchoolShopper", "Fast CSV",
@@ -82,6 +79,9 @@ TASKS: dict[str, Task] = {t.key: t for t in [
          (Arg("pages", "Search pages", "3", "int"), Arg("discipline", "Discipline slug", "physics", "slug"))),
     Task("silat", "Hussain Silat (Italy)", "Directory scraper",
          lambda a: ["src/scrapers/hussainsilat.py"]),
+    Task("seed_harvest", "Seed & Roundup Link Harvester", "Multi-link spider",
+         lambda a: ["src/scrapers/portal_feeds.py", "--seed-url", a["url"]],
+         (Arg("url", "Seed or roundup URL", "", "url"),)),
     Task("backlog", "Process backlog", "Groq AI",
          lambda a: ["src/main.py", "--mode", "backlog"]),
     Task("deep_eval", "Deep website evaluator", "Groq 120B",
@@ -93,12 +93,11 @@ TASKS: dict[str, Task] = {t.key: t for t in [
          lambda a: ["src/utils/daily_runner.py", "--force"]),
     Task("login", "Browser logins", "Interactive browser",
          lambda a: ["src/utils/manual_login.py"], console=True),
-    Task("clean", "Clean Excel sheet", "Interactive console",
-         lambda a: ["src/utils/clean_excel.py"], console=True),
+    Task("clean", "Clean Excel sheet", "Auto cleaner",
+         lambda a: ["src/utils/clean_excel.py", "--auto"]),
     Task("evaluate_url", "Manual URL evaluator", "Manual AI",
-         lambda a: ["src/utils/manual_url_evaluator.py"],
-         (Arg("url", "Scholarship URL", "", "url"),),
-         stdin=lambda a: a["url"] + "\n"),
+         lambda a: ["src/utils/manual_url_evaluator.py", "--url", a["url"]],
+         (Arg("url", "Scholarship URL", "", "url"),)),
 ]}
 
 
@@ -113,7 +112,6 @@ def guess_level(text: str) -> str:
 
 
 def validate_args(task: Task, args: Any) -> dict[str, str]:
-    """Check user-supplied args against the task's schema and fill defaults."""
     if args is None:
         args = {}
     if not isinstance(args, dict):
@@ -161,8 +159,6 @@ def _kill_tree(proc: subprocess.Popen) -> None:
 
 
 class LogBuffer:
-    """Thread-safe ring buffer of log lines, addressed by a running sequence number."""
-
     def __init__(self, cap: int = LOG_CAP):
         self._items: deque = deque(maxlen=cap)
         self._seq = 0
@@ -203,8 +199,6 @@ def _load_state(path: Path) -> dict:
 
 
 class TaskManager:
-    """Starts, watches and stops task subprocesses. One run per key at a time."""
-
     def __init__(self, row_count: Callable[[], int | None] = _count_rows,
                  state_path: Path = STATE_PATH, python: str | None = None,
                  root: Path = REPO_ROOT):
@@ -346,7 +340,6 @@ _sched_cache: dict[str, Any] = {"at": 0.0, "value": None}
 
 
 def daily_schedule(force: bool = False) -> dict:
-    """Read the Windows Task Scheduler entry that runs RunDaily.bat (cached briefly)."""
     with _sched_lock:
         fresh = time.time() - _sched_cache["at"] < SCHEDULE_CACHE_S
         if force or not fresh or _sched_cache["value"] is None:
@@ -368,7 +361,6 @@ def _query_schedule() -> dict:
 
 
 def parse_schedule_csv(text: str) -> dict:
-    """Pick the RunDaily.bat entry out of `schtasks /Query /FO CSV /V` output."""
     result: dict[str, Any] = {"enabled": False, "time": None, "next_run": None, "task_name": None}
     for row in csv.DictReader(io.StringIO(text)):
         values = [str(v or "") for v in row.values()]
@@ -392,7 +384,6 @@ DEFAULT_DAILY_TIME = "07:00"
 
 
 def to_hhmm(value: Any) -> str | None:
-    """'7:00:00 AM' / '19:05:00' / '07:00' -> 'HH:MM' (24h); None when unparseable."""
     m = _CLOCK.match(str(value or ""))
     if not m:
         return None
@@ -408,11 +399,10 @@ def to_hhmm(value: Any) -> str | None:
 
 def schedule_command(current: dict, enabled: bool, at: str | None,
                      bat_path: Path | None = None) -> list[str] | None:
-    """The schtasks argv that moves the schedule to the requested state (None = nothing to do)."""
     name = current.get("task_name")
     if name is None:
         if not enabled:
-            return None  # nothing scheduled, nothing to disable
+            return None
         bat = bat_path or (REPO_ROOT / "RunDaily.bat")
         return ["schtasks", "/Create", "/SC", "DAILY", "/TN", DAILY_TASK_NAME,
                 "/TR", f'"{bat}"', "/ST", at or DEFAULT_DAILY_TIME, "/F"]
@@ -423,7 +413,6 @@ def schedule_command(current: dict, enabled: bool, at: str | None,
 
 
 def set_daily(enabled: bool, at: Any = None, run: Callable = subprocess.run) -> dict:
-    """Enable/disable (or create) the Task Scheduler entry for RunDaily.bat and set its time."""
     if not IS_WIN:
         raise RuntimeError("The daily sweep uses Windows Task Scheduler, which is not available here")
     at = str(at).strip() if at not in (None, "") else None

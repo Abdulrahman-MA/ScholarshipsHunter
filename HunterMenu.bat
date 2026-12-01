@@ -8,26 +8,28 @@ echo ==================================================
 echo       SCHOLARSHIPS HUNTER - CONTROL PANEL
 echo ==================================================
 echo.
-echo [1] Run WhatsApp Multi-Channel Live Scraper (6 Channels)
-echo [2] Run Catch That Scholarship (Fast JSON)
-echo [3] Run GradSchoolShopper (Fast CSV)
-echo [4] Run ProFellow (Hybrid Browser/AI)
-echo [5] Run WeMakeScholars (Hybrid Browser/AI)
-echo [6] Run Scholarships Corner (Fast REST API)
-echo [7] Run MastersPortal (Hybrid Browser/AI)
-echo [8] Run Hussain Silat (Italian Public Universities Directory)
-echo [9] Process Pending Backlog Queue (Ultra-Fast Groq AI)
+echo [1]  Run All Upstream Portals ^& Seed Links (FullyScholarships, GlobalGleaning, Bright, PEW, EuroMag)
+echo [2]  Run Catch That Scholarship (Fast JSON)
+echo [3]  Run GradSchoolShopper (Fast CSV)
+echo [4]  Run ProFellow (Hybrid Browser/AI)
+echo [5]  Run WeMakeScholars (Hybrid Browser/AI)
+echo [6]  Run Scholarships Corner (Fast REST API)
+echo [7]  Run MastersPortal (Hybrid Browser/AI)
+echo [8]  Run Hussain Silat (Italian Public Universities Directory)
+echo [9]  Process Pending Backlog Queue (Ultra-Fast Groq AI)
 echo [10] Run ALL Scrapers Concurrently (Async Orchestrator)
-echo [11] Launch Browser for Auto-Preload and Manual Logins (All Sites + Channels)
-echo [12] Clean Excel Sheet (Interactive cleaner)
+echo [11] Launch Browser for Auto-Preload and Manual Logins (ProFellow, WeMakeScholars, MastersPortal)
+echo [12] Clean Excel Sheet (Purge Stale Deadlines, Archive Done/Applied ^& Low-Fit)
 echo [13] Manual Link Evaluator (Paste a URL for instant AI assessment)
 echo [14] Run Deep AI Website Evaluator (Ultra-Fast 120B Model)
-echo [15] Exit
+echo [15] Run OpportunityGenie Catalog (Fast JSON API)
+echo [16] Harvest a Seed / Roundup URL (Multi-link spider)
+echo [17] Exit
 echo.
 
-set /p choice="Enter your choice (1-15): "
+set /p choice="Enter your choice (1-17): "
 
-if "%choice%"=="1" goto whatsapp
+if "%choice%"=="1" goto portals
 if "%choice%"=="2" goto catch
 if "%choice%"=="3" goto gss
 if "%choice%"=="4" goto profellow
@@ -41,19 +43,21 @@ if "%choice%"=="11" goto login
 if "%choice%"=="12" goto clean
 if "%choice%"=="13" goto manual
 if "%choice%"=="14" goto deepeval
-if "%choice%"=="15" goto eof
+if "%choice%"=="15" goto genie
+if "%choice%"=="16" goto seedharvest
+if "%choice%"=="17" goto eof
 
 echo Invalid choice. Please try again.
 pause
 goto menu
 
-:whatsapp
+:portals
 cls
-echo Starting WhatsApp Multi-Channel Live Scraper...
-echo Tracked channels: World Scholarship Opportunities, Erasmus+, Acadimia Italia, Bright Scholarship, Scholarships Corner, Fully Scholarships
-set /p limit="How many recent messages per channel to sweep? (Default: 25. Use 100 for deep historical crawl): "
-if "%limit%"=="" set limit=25
-call .venv\Scripts\python.exe src\main.py --mode live --channel all --limit %limit%
+echo Starting All Upstream Portals ^& Seed Link Harvester...
+echo Portals: FullyScholarships, GlobalGleaning, BrightScholarship, ScholarshipsCorner, OpportunitiesCorners, Premium-Essay-Writers, EuroMag
+set /p pages="Pages per WP portal to sweep? (Default: 2): "
+if "%pages%"=="" set pages=2
+call .venv\Scripts\python.exe src\scrapers\portal_feeds.py --portal all --pages %pages% --include-seeds
 pause
 goto menu
 
@@ -136,15 +140,16 @@ goto menu
 
 :login
 cls
-echo Opening Browser for manual login...
+echo Opening Browser for manual login (ProFellow, WeMakeScholars, MastersPortal)...
 call .venv\Scripts\python.exe src\utils\manual_login.py
 pause
 goto menu
 
 :clean
 cls
-echo Starting Excel Cleaner Utility...
+echo Starting Excel Cleaner Utility (Stale Deadlines, Done/Applied Archive ^& Low-Fit)...
 call .venv\Scripts\python.exe src\utils\clean_excel.py
+pause
 goto menu
 
 :manual
@@ -158,6 +163,22 @@ goto menu
 cls
 echo Starting Deep AI Website Evaluator...
 call .venv\Scripts\python.exe src\utils\deep_evaluator.py
+pause
+goto menu
+
+:genie
+cls
+echo Starting OpportunityGenie Catalog Scraper...
+call .venv\Scripts\python.exe src\scrapers\opportunitygenie.py
+pause
+goto menu
+
+:seedharvest
+cls
+echo Starting Seed / Roundup Link Harvester...
+set /p seedurl="Paste the seed or roundup URL (https://...): "
+if "%seedurl%"=="" goto menu
+call .venv\Scripts\python.exe src\scrapers\portal_feeds.py --seed-url "%seedurl%"
 pause
 goto menu
 

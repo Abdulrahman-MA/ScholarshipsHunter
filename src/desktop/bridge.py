@@ -1,8 +1,3 @@
-"""JS-facing API for the pywebview window (see docs/design/desktop-api.md).
-
-Every public method returns JSON-ready data, or {"error": message} on failure.
-Exceptions never reach the JS side. Only contract methods are public.
-"""
 from __future__ import annotations
 
 import datetime as dt
@@ -16,11 +11,11 @@ from . import keys as keys_mod
 from . import runner, tracker
 
 IS_WIN = os.name == "nt"
-MASK = "·" * 4  # four middle dots, as in the contract
+MASK = "·" * 4
 
 
 def _key_pairs() -> list[tuple[str, str]]:
-    from src.core import config  # imported lazily; loads .env on first use
+    from src.core import config
 
     return ([("groq", k) for k in config.GROQ_API_KEYS]
             + [("gemini", k) for k in config.GEMINI_API_KEYS])
@@ -32,7 +27,6 @@ def _daily_view(sched: dict) -> dict:
 
 
 def mask_key(key: Any) -> str:
-    """Show only the first 4 and last 4 characters of an API key."""
     k = str(key or "").strip()
     if len(k) <= 8:
         return MASK
@@ -92,7 +86,6 @@ class Api:
 
     @_safe
     def check_keys(self):
-        """Probe every configured key live; returns masked keys with a state each."""
         pairs = _key_pairs()
         states = keys_mod.check_all(pairs)
         return {
@@ -106,6 +99,41 @@ class Api:
         if not isinstance(enabled, bool):
             raise ValueError("enabled must be true or false")
         return {"ok": True, "daily": _daily_view(runner.set_daily(enabled, time))}
+
+    @_safe
+    def mark_opportunity_status(self, row_id, status="Done"):
+        from src.utils.clean_excel import mark_row_status
+
+        if isinstance(row_id, bool):
+            raise ValueError("row_id must be an integer >= 2")
+        try:
+            idx = int(row_id)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("row_id must be an integer >= 2") from exc
+        if idx < 2:
+            raise ValueError("row_id must be >= 2")
+        if status not in ("Active", "Done", "Applied"):
+            raise ValueError("status must be Active, Done, or Applied")
+        default_path = tracker.REPO_ROOT / "scholarships_tracker.xlsx"
+        kwargs = {"excel_path": str(tracker.TRACKER_PATH)} if tracker.TRACKER_PATH != default_path else {}
+        res = mark_row_status(idx, status, **kwargs)
+        tracker.invalidate_cache()
+        return {"ok": True, **(res if isinstance(res, dict) else {})}
+
+    @_safe
+    def clean_tracker_now(self, remove_stale=True, archive_done=True, remove_red=True):
+        from src.utils.clean_excel import clean_tracker
+
+        default_path = tracker.REPO_ROOT / "scholarships_tracker.xlsx"
+        kwargs = {"excel_path": str(tracker.TRACKER_PATH)} if tracker.TRACKER_PATH != default_path else {}
+        stats = clean_tracker(
+            remove_stale=bool(remove_stale),
+            archive_done=bool(archive_done),
+            remove_red=bool(remove_red),
+            **kwargs,
+        )
+        tracker.invalidate_cache()
+        return {"ok": True, **(stats if isinstance(stats, dict) else {})}
 
     @_safe
     def open_link(self, url):

@@ -1,182 +1,339 @@
-import urllib.request
-import re
 import json
-import urllib.parse
-from datetime import datetime
-import sys
 import os
+import re
 import subprocess
-import sqlite3
-import hashlib
+import sys
+import urllib.parse
 
-if hasattr(sys.stdout, 'reconfigure'):
+if hasattr(sys.stdout, "reconfigure"):
     try:
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if SRC_DIR not in sys.path:
+    sys.path.insert(0, SRC_DIR)
+
+from core import config, dates, exporter, http_client, queue_store
 from core.matcher import OpportunityExtraction
-from core import config
-from core import exporter
 
-def get_hash(text):
-    return hashlib.md5(text.strip().encode('utf-8')).hexdigest()
+EUROPEAN_LOCATIONS = {
+    "europe",
+    "eu",
+    "uk",
+    "united kingdom",
+    "england",
+    "scotland",
+    "wales",
+    "germany",
+    "france",
+    "italy",
+    "spain",
+    "netherlands",
+    "holland",
+    "sweden",
+    "switzerland",
+    "norway",
+    "denmark",
+    "finland",
+    "belgium",
+    "austria",
+    "portugal",
+    "poland",
+    "ireland",
+    "czechia",
+    "czech republic",
+    "hungary",
+    "greece",
+    "romania",
+    "estonia",
+    "latvia",
+    "lithuania",
+    "slovakia",
+    "slovenia",
+    "croatia",
+    "bulgaria",
+    "luxembourg",
+    "iceland",
+    "malta",
+    "cyprus",
+}
 
-def run():
+RESTRICTED_NON_EGYPT_ORIGINS = {
+    "eu",
+    "eea",
+    "eu/eea",
+    "eu citizens",
+    "usa",
+    "us",
+    "us citizens",
+    "uk",
+    "canada",
+    "australia",
+    "asean",
+    "indonesia",
+    "india",
+    "pakistan",
+    "china",
+}
+
+
+def _is_european(country: str) -> bool:
+    low = (country or "").strip().lower()
+    return any(loc in low for loc in EUROPEAN_LOCATIONS)
+
+
+def _has_full_or_substantial_funding(amount: str, coverage: str = "") -> bool:
+    if (coverage or "").strip().lower() == "full":
+        return True
+    low = (amount or "").strip().lower()
+    if not low or any(bad in low for bad in ("partial", "unspecified", "self", "check", "varies", "tuition only")):
+        return False
+    return any(
+        tok in low
+        for tok in ("full", "100%", "stipend", "all expenses", "living", "generous", "comprehensive", "tuition +")
+    )
+
+
+def _score_item(
+    fields: list[str],
+    levels: list[str],
+    amount: str,
+    country: str,
+    coverage: str = "",
+) -> tuple[int, str, str]:
+    norm_levels = [str(l).strip().lower() for l in (levels or [])]
+    has_master_or_other = any(l in norm_levels for l in ("master", "other", "all"))
+    is_phd_only = ("phd" in norm_levels) and not has_master_or_other
+
+    if is_phd_only and _is_european(country):
+        return (
+            45,
+            "Red",
+            "PhD-only listing in Europe without Master's/other track (requires completed Master's degree).",
+        )
+
+    science_eligible = ("Science" in fields) or ("*" in fields)
+    if science_eligible and _has_full_or_substantial_funding(amount, coverage) and has_master_or_other:
+        return (
+            85,
+            "Green",
+            "Science-eligible opportunity with full/substantial funding and Master's/flexible level.",
+        )
+
+    return (
+        65,
+        "Yellow",
+        "Partial/unspecified funding or Engineering/IT track; verify physics alignment and living stipend.",
+    )
+
+
+def _load_catalog_items(html: str, page_url: str) -> list[dict]:
+    data_match = re.search(r'const\s+DATA_URL\s*=\s*"([^"]+)"', html)
+    if data_match:
+        data_rel = data_match.group(1).replace("\\/", "/")
+        data_url = urllib.parse.urljoin(page_url, data_rel)
+        print(f"  -> Found JSON catalog endpoint: {data_url}")
+        _, payload = http_client.fetch_json(data_url, timeout=30.0)
+        rows = payload.get("rows", []) if isinstance(payload, dict) else payload
+        normalized: list[dict] = []
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            normalized.append(
+                {
+                    "title": r.get("t", "Unknown Scholarship"),
+                    "country": r.get("c", "International"),
+                    "levels": r.get("l", []),
+                    "fields": r.get("f", []),
+                    "fields_text": r.get("ft", ""),
+                    "coverage": r.get("cv", ""),
+                    "amount": r.get("a", "Unspecified Funding"),
+                    "deadline": r.get("d", ""),
+                    "origin": r.get("e", ""),
+                    "official_url": r.get("u", ""),
+                    "internal_link": r.get("g", ""),
+                    "excluded_iso": r.get("ex", []) or [],
+                    "included_iso": r.get("in", []) or [],
+                }
+            )
+        return normalized
+
+    legacy_match = re.search(r"const\s+scholarshipDatabase\s*=\s*(\[.*?\]);", html, re.DOTALL | re.IGNORECASE)
+    if legacy_match:
+        js_array = legacy_match.group(1)
+        node_code = f"""
+        const data = {js_array};
+        console.log(JSON.stringify(data));
+        """
+        result = subprocess.run(["node", "-e", node_code], capture_output=True, text=True, encoding="utf-8", check=True)
+        return json.loads(result.stdout)
+
+    raise RuntimeError("Could not locate DATA_URL JSON endpoint or legacy scholarshipDatabase array.")
+
+
+def _is_egypt_eligible(item: dict) -> bool:
+    excluded = [str(c).strip().upper() for c in (item.get("excluded_iso") or [])]
+    if "EG" in excluded:
+        return False
+    included = [str(c).strip().upper() for c in (item.get("included_iso") or [])]
+    if included:
+        return "EG" in included
+    origin_low = str(item.get("origin", "") or "").strip().lower()
+    if origin_low in RESTRICTED_NON_EGYPT_ORIGINS:
+        return False
+    return True
+
+
+def run() -> int:
     print("=" * 60)
-    print(" 🎯 PIPELINE TEST: Catch That Scholarship (Target #1) ")
+    print(" PIPELINE: Catch That Scholarship (Target 1) ")
     print(" URL: https://catchthatscholarship.com/tools/scholarships/")
     print("=" * 60)
-    
-    # -------------------------------------------------------------
-    # Step 1: Network Request
-    # -------------------------------------------------------------
-    url = 'https://catchthatscholarship.com/tools/scholarships/'
-    print(f"\n[Step 1/5] Fetching directory HTML from: {url}")
-    req = urllib.request.Request(url, headers={
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-    })
-    
+
+    url = "https://catchthatscholarship.com/tools/scholarships/"
+    print(f"\n[Step 1/4] Fetching directory HTML from: {url}")
+
     try:
-        with urllib.request.urlopen(req, timeout=20) as response:
-            html = response.read().decode('utf-8', errors='replace')
-        print(f"  -> Successfully fetched HTML page ({len(html):,} bytes).")
-    except Exception as e:
-        print(f"  [!] Failed to connect to CatchThatScholarship: {e}")
-        return
+        _, html, status = http_client.fetch_url(url, timeout=25.0)
+        if status >= 400 or not html:
+            print(f"  [!] HTTP {status} fetching CatchThatScholarship.")
+            return 1
+        print(f"  -> Successfully fetched HTML page ({len(html):,} chars).")
+    except Exception as exc:
+        print(f"  [!] Failed to connect to CatchThatScholarship: {exc}")
+        return 1
 
-    # -------------------------------------------------------------
-    # Step 2: Extract embedded JS database
-    # -------------------------------------------------------------
-    print("\n[Step 2/5] Scanning DOM for inline JavaScript database 'scholarshipDatabase'...")
-    match = re.search(r'const\s+scholarshipDatabase\s*=\s*(\[.*?\]);', html, re.DOTALL | re.IGNORECASE)
-    if not match:
-        print("  [!] Could not locate the 'scholarshipDatabase' variable in the webpage HTML.")
-        return
-        
-    js_array = match.group(1)
-    print(f"  -> Found inline JS array string (~{len(js_array):,} characters).")
-
-    # -------------------------------------------------------------
-    # Step 3: Parse JS Array into valid JSON via Node.js
-    # -------------------------------------------------------------
-    print("\n[Step 3/5] Parsing JavaScript object syntax into standard JSON via Node.js engine...")
-    node_code = f"""
-    const data = {js_array};
-    console.log(JSON.stringify(data));
-    """
-    
+    print("\n[Step 2/4] Loading CatchThatScholarship catalog...")
     try:
-        result = subprocess.run(['node', '-e', node_code], capture_output=True, text=True, encoding='utf-8', check=True)
-        db = json.loads(result.stdout)
-        print(f"  -> Successfully loaded {len(db):,} raw opportunities from site's internal database.")
-    except Exception as e:
-        print(f"  [!] Failed to parse JS array with Node.js: {e}")
-        return
+        db = _load_catalog_items(html, url)
+        print(f"  -> Successfully loaded {len(db):,} raw opportunities from CatchThatScholarship.")
+    except Exception as exc:
+        print(f"  [!] Failed to parse CatchThatScholarship catalog: {exc}")
+        return 1
 
-    # -------------------------------------------------------------
-    # Step 4: Profile Filtering (Discipline, Level, Origin)
-    # -------------------------------------------------------------
-    print("\n[Step 4/5] Applying profile filters to database...")
-    print("  * Target Fields: Science, Engineering, IT (Physics, Theoretical, STEM)")
-    print("  * Target Levels: Master, PhD, Other")
-    print("  * Eligible Origins: All, Non-US, Non-EU, Non-UK, Non-TR (Egypt Eligible)")
-    
-    valid_origins = ["All", "Non-US", "Non-EU", "Non-UK", "Non-TR"]
+    print("\n[Step 3/4] Applying profile, Egypt-eligibility, & deadline filters...")
     filtered_results = []
-    
+    expired_skipped = 0
+
     for item in db:
         fields = item.get("fields", [])
-        levels = item.get("levels", [])
-        origin = item.get("origin", "")
-        
-        # Must be in STEM/Science
-        if "Science" not in fields and "Engineering" not in fields and "IT" not in fields:
-            continue
-            
-        # Must cover Master or PhD
-        if not any(l in levels for l in ["master", "phd", "other", "all"]):
-            continue
-            
-        # Must be open to Non-EU/Egypt
-        if origin not in valid_origins and origin != "":
-            continue
-            
-        filtered_results.append(item)
-        
-    print(f"  -> {len(filtered_results)} of {len(db)} scholarships matched your academic profile.")
+        coverage = str(item.get("coverage", "") or "").strip().lower()
+        levels = [str(l).strip().lower() for l in item.get("levels", [])]
 
-    # -------------------------------------------------------------
-    # Step 5: SQLite Deduplication & Excel Export
-    # -------------------------------------------------------------
-    print(f"\n[Step 5/5] Checking against SQLite database ({config.PROCESSED_SQLITE_DB})...")
-    conn = sqlite3.connect(config.PROCESSED_SQLITE_DB)
-    cursor = conn.cursor()
-    cursor.execute('''CREATE TABLE IF NOT EXISTS processed_hashes (hash TEXT PRIMARY KEY)''')
-    
-    evaluated_opps = []
-    skipped_count = 0
-    
-    for item in filtered_results:
-        title = item.get("title", "Unknown Scholarship")
-        amount = item.get("amount", "Unspecified Funding")
-        deadline = item.get("deadline", "Check Portal")
-        country = item.get("country", "International")
-        link = item.get("internal_link", "").strip()
-        
-        item_hash = get_hash(f"catch_{title}")
-        
-        cursor.execute("SELECT 1 FROM processed_hashes WHERE hash = ?", (item_hash,))
-        if cursor.fetchone():
-            skipped_count += 1
+        stem_match = any(f in fields for f in ("Science", "Engineering", "IT"))
+        all_fields_funded = ("*" in fields) and (coverage in ("full", "stipend") or not coverage)
+        if not stem_match and not all_fields_funded:
             continue
-            
-        # Resolve deep application or search link
-        if not link:
+        if not any(l in levels for l in ("master", "phd", "other", "all")):
+            continue
+        if not _is_egypt_eligible(item):
+            continue
+
+        norm_deadline = dates.normalize_deadline(item.get("deadline"))
+        if dates.is_deadline_expired(norm_deadline):
+            expired_skipped += 1
+            continue
+
+        item_copy = dict(item)
+        item_copy["_normalized_deadline"] = norm_deadline
+        filtered_results.append(item_copy)
+
+    print(
+        f"  -> {len(filtered_results)} active scholarships matched filters ({expired_skipped} expired skipped)."
+    )
+
+    print(f"\n[Step 4/4] Checking against SQLite database ({config.PROCESSED_SQLITE_DB})...")
+    queue_store.init_db()
+
+    evaluated_opps = []
+    processed_keys: list[str] = []
+    skipped_count = 0
+
+    for item in filtered_results:
+        title = str(item.get("title", "Unknown Scholarship")).strip()
+        amount = str(item.get("amount", "Unspecified Funding")).strip()
+        deadline = item["_normalized_deadline"]
+        country = str(item.get("country", "International")).strip()
+        official_url = str(item.get("official_url", "") or "").strip()
+        internal_link = str(item.get("internal_link", "") or "").strip()
+
+        if official_url.startswith(("http://", "https://")):
+            link = official_url
+        elif internal_link.startswith("/"):
+            link = f"https://catchthatscholarship.com{internal_link}"
+        elif internal_link.startswith(("http://", "https://")):
+            link = internal_link
+        else:
             search_query = urllib.parse.quote_plus(f"{title} scholarship {country}")
             link = f"https://www.google.com/search?q={search_query}"
-        elif link.startswith("/"):
-            link = f"https://catchthatscholarship.com{link}"
-            
+
+        item_key = f"catch_{title}"
+        has_real_link = official_url.startswith(("http://", "https://")) or bool(internal_link)
+        dedupe_keys = [item_key] + ([link] if has_real_link else [])
+
+        if queue_store.is_processed_or_suppressed(dedupe_keys):
+            skipped_count += 1
+            continue
+
+        coverage = str(item.get("coverage", "") or "")
+        score, category, reasoning = _score_item(
+            item.get("fields", []),
+            item.get("levels", []),
+            amount,
+            country,
+            coverage=coverage,
+        )
+
+        raw_fields = item.get("fields", [])
+        display_fields = [item.get("fields_text") or "All Fields (STEM Eligible)"] if raw_fields == ["*"] else raw_fields
+
         opp = OpportunityExtraction(
-            match_score=95,
-            category="Green",
+            match_score=score,
+            category=category,
             opportunity_title=title,
             opportunity_type="/".join(item.get("levels", [])),
             institution_or_country=country,
             deadline=deadline,
             funding_status=amount,
-            fields_of_study=item.get("fields", []),
+            fields_of_study=[str(f) for f in display_fields if f],
             application_link=link,
-            reasoning="Direct match from CatchThatScholarship directory (STEM/MSc/Egypt eligible).",
-            action_items="Review official scholarship link or Google search to verify deadline."
+            reasoning=reasoning,
+            action_items="Review official scholarship link to confirm eligibility, stipend, and deadline.",
         )
-        
+
         msg_dict = {
             "source": "Catch That Scholarship",
-            "text": f"Title: {title}\nAmount: {amount}\nCountry: {country}",
-            "scraped_date": datetime.now().strftime("%Y-%m-%d")
+            "link": link,
+            "official_link": official_url if official_url.startswith(("http://", "https://")) else "",
+            "text": f"Title: {title}\nAmount: {amount}\nCountry: {country}\nDeadline: {deadline}",
+            "scraped_date": dates.normalize_scraped_date(None),
         }
-        
+
         evaluated_opps.append({"opp": opp, "msg": msg_dict})
-        cursor.execute("INSERT INTO processed_hashes (hash) VALUES (?)", (item_hash,))
-        print(f"  + [NEW] {title[:55]} | Country: {country} | Funding: {amount}")
-        
-    print(f"\n  -> Found {len(evaluated_opps)} brand new scholarships ({skipped_count} already existed in SQLite).")
-    
+        processed_keys.extend(dedupe_keys)
+        print(f"  + [NEW] [{category} {score}] {title[:50]} | Country: {country} | Deadline: {deadline}")
+
+    print(f"\n  -> Found {len(evaluated_opps)} brand new scholarships ({skipped_count} already processed/suppressed).")
+
     if evaluated_opps:
         print(f"  -> Exporting {len(evaluated_opps)} new records to {config.OUTPUT_EXCEL_FILE}...")
-        exporter.export_to_excel(evaluated_opps, config.OUTPUT_EXCEL_FILE)
-        conn.commit()
-        print("  -> Export completed successfully!")
+        saved = exporter.export_to_excel(evaluated_opps, config.OUTPUT_EXCEL_FILE)
+        if saved:
+            queue_store.mark_processed(processed_keys)
+            print("  -> Export and database sync completed successfully!")
+        else:
+            print("  [!] Export returned False. Database was NOT marked processed.")
+            return 1
     else:
         print("  -> Database is fully up-to-date! No new records needed exporting.")
-        
-    conn.close()
+
     print("\n" + "=" * 60)
-    print(" ✅ Catch That Scholarship Pipeline Test Finished ")
+    print(" Catch That Scholarship Pipeline Finished ")
     print("=" * 60)
+    return 0
+
 
 if __name__ == "__main__":
-    run()
+    sys.exit(run())
