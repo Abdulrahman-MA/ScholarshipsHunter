@@ -1,5 +1,4 @@
 import contextlib
-import hashlib
 import json
 import os
 import shutil
@@ -7,22 +6,26 @@ import sqlite3
 import sys
 import pandas as pd
 
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from core import config
-from core import http_client
-from core import queue_store
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
+from src.store import identity
 
-def _raw_md5(text: str) -> str:
-    return hashlib.md5(text.strip().encode("utf-8")).hexdigest()
+if __package__ and __package__.startswith("src."):
+    from src.core import config
+    from src.core import queue_store
+else:
+    sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from core import config
+    from core import queue_store
 
 
 def _add_key_hashes(valid_hashes: set[str], key: str) -> None:
     cleaned = str(key or "").strip()
     if not cleaned:
         return
-    valid_hashes.add(_raw_md5(cleaned))
-    valid_hashes.add(queue_store.get_hash(cleaned))
+    valid_hashes.update(identity.candidate_hashes(keys=[cleaned]))
 
 
 def _cell_str(val) -> str:
@@ -42,36 +45,24 @@ def _collect_row_hashes(
     title: str,
     source: str,
     inst: str,
+    canonical_key: str = "",
 ) -> None:
-    if link and link.lower() not in ("unspecified", "nan", "none", "n/a"):
-        _add_key_hashes(valid_hashes, link)
-        if link.lower().startswith(("http://", "https://")):
-            _add_key_hashes(valid_hashes, http_client.canonicalize_url(link))
-
-    if "catch that" in source.lower() and title:
-        _add_key_hashes(valid_hashes, f"catch_{title}")
-
-    if "gradschoolshopper" in source.lower() and title:
-        parts = title.split(" at ", 1)
-        if len(parts) == 2:
-            specialty, school = parts[0].strip(), parts[1].strip()
-            _add_key_hashes(valid_hashes, f"gss::{school}::{specialty}")
-            _add_key_hashes(valid_hashes, f"{school}__Physics_{specialty}")
-            _add_key_hashes(valid_hashes, f"{school}_Department of Physics_{specialty}")
-        if inst:
-            _add_key_hashes(valid_hashes, f"gss::{inst}::{parts[0].strip()}")
-        if link:
-            _add_key_hashes(valid_hashes, f"gss_{title}_{link}")
-        _add_key_hashes(valid_hashes, title)
-
-    if ("hussain" in source.lower() or "italy" in source.lower()) and link:
-        if inst:
-            _add_key_hashes(valid_hashes, f"Italy_Uni_{inst}_{link}")
-            if inst.lower().endswith(", italy"):
-                _add_key_hashes(valid_hashes, f"Italy_Uni_{inst[:-7].strip()}_{link}")
-        if " - " in title:
-            uni = title.split(" - ", 1)[0].strip()
-            _add_key_hashes(valid_hashes, f"Italy_Uni_{uni}_{link}")
+    row = {
+        "canonical_key": canonical_key,
+        "link": link,
+        "title": title,
+        "web_source": source,
+        "institution": inst,
+    }
+    keys = identity.collect_opportunity_keys(row)
+    valid_hashes.update(
+        identity.candidate_hashes(
+            url=link,
+            program_name=title,
+            source=source,
+            keys=keys,
+        )
+    )
 
 
 def _collect_dataframe_hashes(valid_hashes: set[str], df: pd.DataFrame) -> None:
@@ -195,17 +186,13 @@ def reconcile(
                     "SELECT canonical_key, link, title, web_source, institution FROM opportunities"
                 ).fetchall()
                 for ckey, link, title, source, inst in opp_rows:
-                    ckey_s = str(ckey or "").strip()
-                    if ckey_s:
-                        _add_key_hashes(valid_hashes, ckey_s)
-                        if ckey_s.lower().startswith(("http://", "https://")):
-                            _add_key_hashes(valid_hashes, http_client.canonicalize_url(ckey_s))
                     _collect_row_hashes(
                         valid_hashes,
                         link=str(link or "").strip(),
                         title=str(title or "").strip(),
                         source=str(source or "").strip(),
                         inst=str(inst or "").strip(),
+                        canonical_key=str(ckey or "").strip(),
                     )
                 print(f"Included {len(opp_rows)} canonical opportunities rows in valid hashes.")
 

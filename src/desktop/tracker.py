@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
+import os
 import re
 import threading
 from collections import Counter
@@ -11,13 +12,19 @@ from typing import Any
 
 import pandas as pd
 
-from src.core import dates, store
+from src.core import config, dates, store
+from src.store import identity, queue as store_queue, writer
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TRACKER_PATH = REPO_ROOT / "scholarships_tracker.xlsx"
 BACKLOG_PATH = REPO_ROOT / "data" / "scraped_backlog.json"
 DLQ_PATH = REPO_ROOT / "data" / "dead_letter_queue.jsonl"
 LAST_RUN_PATH = REPO_ROOT / "data" / "last_daily_run.txt"
+
+EXCEL_FILE: str | None = None
+DB_FILE: str | None = None
+_DEFAULT_REPO_DB = os.path.normcase(os.path.abspath(config.PROCESSED_SQLITE_DB))
+_CORE_STORE_MODULE = store
 
 GREEN_MIN = 75
 YELLOW_MIN = 50
@@ -148,9 +155,14 @@ def map_row(rec: dict, row_id: int, today: dt.date) -> dict:
     row["expired"] = dates.is_deadline_expired(raw_deadline, today=today)
     row["score"] = score
     row["tier"] = tier_for(score)
-    row["canonical_key"] = store.canonical_key_for_row(
-        row.get("link", ""), row.get("title", ""), row.get("institution", "")
-    )
+    if store is not _CORE_STORE_MODULE and hasattr(store, "canonical_key_for_row"):
+        row["canonical_key"] = store.canonical_key_for_row(
+            row.get("link", ""), row.get("title", ""), row.get("institution", "")
+        )
+    else:
+        row["canonical_key"] = identity.canonical_key_for_row(
+            row.get("link", ""), row.get("title", ""), row.get("institution", "")
+        )
     return row
 
 
@@ -262,15 +274,110 @@ def source_yield(rows: list[dict], dlq_path: Path, today: dt.date) -> list[dict]
     return [{"source": s, "count": counts[s], "failed": failed[s]} for s in ordered]
 
 
+def _resolve_excel_path(excel_path: str | Path | None = None) -> str:
+    target = (
+        excel_path
+        or globals().get("EXCEL_FILE")
+        or getattr(config, "EXCEL_FILE", None)
+        or str(TRACKER_PATH)
+    )
+    return os.path.abspath(str(target))
+
+
+def _resolve_db_path(
+    abs_excel: str | None = None,
+    db_path: str | None = None,
+) -> str:
+    if db_path:
+        return db_path
+    mod_db = globals().get("DB_FILE")
+    if mod_db:
+        return mod_db
+    cfg_db = getattr(config, "DB_FILE", None)
+    if cfg_db:
+        return cfg_db
+    cfg_sqlite = config.PROCESSED_SQLITE_DB
+    if os.path.normcase(os.path.abspath(cfg_sqlite)) != _DEFAULT_REPO_DB:
+        return cfg_sqlite
+    if abs_excel:
+        default_excel = os.path.abspath(
+            globals().get("EXCEL_FILE") or str(REPO_ROOT / "scholarships_tracker.xlsx")
+        )
+        if os.path.normcase(abs_excel) != os.path.normcase(default_excel):
+            return os.path.join(os.path.dirname(abs_excel), "data", "processed_history.db")
+    return cfg_sqlite
+
+
+def queue_stats(db_path: str | None = None) -> dict[str, int]:
+    """Return {status: count} breakdown across the SQLite ingest_queue."""
+    target_db = _resolve_db_path(db_path=db_path)
+    return store_queue.queue_stats(db_path=target_db)
+
+
+def update_opportunity_status(
+    canonical_key: str | None = None,
+    link: str | None = None,
+    program_name: str | None = None,
+    status: str = "",
+    notes: str | None = None,
+    archive_done: bool | None = None,
+    suppress: bool = True,
+    db_path: str | None = None,
+    excel_path: str | Path | None = None,
+    project_excel: bool = True,
+) -> dict[str, Any]:
+    """Update status/notes/archive_done via writer and project to Excel."""
+    abs_excel = _resolve_excel_path(excel_path)
+    target_db = _resolve_db_path(abs_excel=abs_excel, db_path=db_path)
+
+    if store is not _CORE_STORE_MODULE and hasattr(store, "update_opportunity_status"):
+        res = store.update_opportunity_status(
+            canonical_key=canonical_key,
+            link=link,
+            program_name=program_name,
+            status=status,
+            notes=notes,
+            archive_done=archive_done,
+            suppress=suppress,
+            db_path=target_db,
+            excel_path=abs_excel,
+            project_excel=project_excel,
+        )
+    else:
+        res = writer.update_opportunity_status(
+            canonical_key=canonical_key,
+            link=link,
+            program_name=program_name,
+            status=status,
+            notes=notes,
+            archive_done=archive_done,
+            suppress=suppress,
+            db_path=target_db,
+            excel_path=abs_excel,
+            project_excel=project_excel,
+        )
+    invalidate_cache()
+    return res
+
+
+update_status = update_opportunity_status
+
+
 def overview(
     today: dt.date | None = None,
     tracker_path: Path | None = None,
     backlog_path: Path | None = None,
     dlq_path: Path | None = None,
     last_run_path: Path | None = None,
+    db_path: str | None = None,
 ) -> dict:
     today = today or dt.date.today()
-    rows = load_rows(tracker_path if tracker_path is not None else TRACKER_PATH, today)
+    resolved_tracker = (
+        Path(tracker_path)
+        if tracker_path is not None
+        else (Path(EXCEL_FILE) if EXCEL_FILE else TRACKER_PATH)
+    )
+    rows = load_rows(resolved_tracker, today)
     tiers = Counter(r["tier"] for r in rows)
     closing = [
         r for r in rows
@@ -279,13 +386,42 @@ def overview(
         and (r.get("status") or "Active").lower() != "done"
     ]
     closing.sort(key=lambda r: r["deadline_iso"])
+
+    resolved_backlog = backlog_path if backlog_path is not None else BACKLOG_PATH
+    json_backlog = _backlog_count(resolved_backlog)
+
+    use_db_queue = bool(
+        db_path
+        or globals().get("DB_FILE")
+        or getattr(config, "DB_FILE", None)
+        or os.path.normcase(os.path.abspath(config.PROCESSED_SQLITE_DB)) != _DEFAULT_REPO_DB
+        or (
+            tracker_path is None
+            and backlog_path is None
+            and _is_canonical_tracker(resolved_tracker)
+        )
+    )
+    q_stats = (
+        queue_stats(db_path=_resolve_db_path(str(resolved_tracker), db_path=db_path))
+        if use_db_queue
+        else {}
+    )
+    if backlog_path is None and q_stats:
+        backlog_total = max(
+            json_backlog,
+            int(q_stats.get("pending", 0)) + int(q_stats.get("leased", 0)),
+        )
+    else:
+        backlog_total = json_backlog
+
     return {
         "total": len(rows),
         "fit": tiers["fit"],
         "maybe": tiers["maybe"],
         "no": tiers["no"],
         "stale": sum(1 for r in rows if r["expired"]),
-        "backlog": _backlog_count(backlog_path if backlog_path is not None else BACKLOG_PATH),
+        "backlog": backlog_total,
+        "queue_stats": q_stats,
         "last_sweep": _read_text(last_run_path if last_run_path is not None else LAST_RUN_PATH) or None,
         "closing": closing,
         "yield": source_yield(rows, dlq_path if dlq_path is not None else DLQ_PATH, today),

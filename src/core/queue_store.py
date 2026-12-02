@@ -1,30 +1,75 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 import contextlib
 import ctypes
 import datetime as dt
-import hashlib
 import json
 import os
 import sqlite3
+import sys
 import threading
 import time
 from typing import Any
 
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from src.store import identity, migrate, queue as store_queue
+
 from . import config
 from . import http_client
 
+DB_FILE: str | None = None
+BACKLOG_FILE: str | None = None
+PROCESSED_FILE: str | None = None
+SUPPRESSED_FILE: str | None = None
+
+_DEFAULT_REPO_DB = os.path.normcase(os.path.abspath(config.PROCESSED_SQLITE_DB))
+_DEFAULT_REPO_BACKLOG = os.path.normcase(
+    os.path.abspath(getattr(config, "BACKLOG_FILE", os.path.join(config.DATA_DIR, "scraped_backlog.json")))
+)
+
+
+def _resolve_db_path(db_path: str | None = None) -> str:
+    return (
+        db_path
+        or globals().get("DB_FILE")
+        or getattr(config, "DB_FILE", None)
+        or config.PROCESSED_SQLITE_DB
+    )
+
+
+def _resolve_backlog_path(backlog_path: str | None = None) -> str:
+    return (
+        backlog_path
+        or globals().get("BACKLOG_FILE")
+        or getattr(config, "BACKLOG_FILE", None)
+        or os.path.join(config.DATA_DIR, "scraped_backlog.json")
+    )
+
+
+def _should_sync_ingest_queue(
+    backlog_path: str | None,
+    db_path: str | None = None,
+) -> bool:
+    if db_path or globals().get("DB_FILE") or getattr(config, "DB_FILE", None):
+        return True
+    if os.path.normcase(os.path.abspath(config.PROCESSED_SQLITE_DB)) != _DEFAULT_REPO_DB:
+        return True
+    if backlog_path is not None:
+        return False
+    resolved = os.path.normcase(os.path.abspath(_resolve_backlog_path(None)))
+    return resolved == _DEFAULT_REPO_BACKLOG
+
 
 def _raw_md5(text: str) -> str:
-    return hashlib.md5((text or "").strip().encode("utf-8")).hexdigest()
+    return identity.raw_md5(text)
 
 
-def get_hash(text: str) -> str:
-    s = (text or "").strip()
-    if s.lower().startswith(("http://", "https://")):
-        s = http_client.canonicalize_url(s)
-    return hashlib.md5(s.encode("utf-8")).hexdigest()
+def get_hash(text: str | Mapping[str, Any]) -> str:
+    return identity.get_hash(text)
 
 
 def _candidate_hashes(keys: Iterable[str]) -> list[str]:
@@ -36,7 +81,7 @@ def _candidate_hashes(keys: Iterable[str]) -> list[str]:
         k = str(raw_key).strip()
         if not k:
             continue
-        for h in (get_hash(k), _raw_md5(k)):
+        for h in (identity.get_hash(k), identity.raw_md5(k)):
             if h not in seen:
                 seen.add(h)
                 hashes.append(h)
@@ -48,26 +93,12 @@ _INIT_LOCK = threading.Lock()
 
 
 def init_db(db_path: str | None = None) -> None:
-    path = db_path or config.PROCESSED_SQLITE_DB
+    path = _resolve_db_path(db_path)
     abs_path = os.path.normcase(os.path.abspath(path))
     with _INIT_LOCK:
         if abs_path in _INITIALIZED_DBS and os.path.exists(abs_path):
             return
-    parent = os.path.dirname(abs_path)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    conn = sqlite3.connect(abs_path, timeout=30.0)
-    try:
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA busy_timeout=30000;")
-        conn.execute("CREATE TABLE IF NOT EXISTS processed_hashes (hash TEXT PRIMARY KEY)")
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS suppressed_hashes "
-            "(hash TEXT PRIMARY KEY, reason TEXT, created_at TEXT)"
-        )
-        conn.commit()
-    finally:
-        conn.close()
+    migrate.apply_migrations(abs_path)
     with _INIT_LOCK:
         _INITIALIZED_DBS.add(abs_path)
 
@@ -76,7 +107,7 @@ def is_processed_or_suppressed(keys: Iterable[str], db_path: str | None = None) 
     hashes = _candidate_hashes(keys)
     if not hashes:
         return False
-    path = db_path or config.PROCESSED_SQLITE_DB
+    path = _resolve_db_path(db_path)
     init_db(path)
     conn = sqlite3.connect(path, timeout=30.0)
     try:
@@ -105,7 +136,7 @@ def mark_processed(keys: Iterable[str], db_path: str | None = None) -> None:
     hashes = _candidate_hashes(keys)
     if not hashes:
         return
-    path = db_path or config.PROCESSED_SQLITE_DB
+    path = _resolve_db_path(db_path)
     init_db(path)
     conn = sqlite3.connect(path, timeout=30.0)
     try:
@@ -126,7 +157,7 @@ def mark_suppressed(
     hashes = _candidate_hashes(keys)
     if not hashes:
         return
-    path = db_path or config.PROCESSED_SQLITE_DB
+    path = _resolve_db_path(db_path)
     init_db(path)
     now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
     conn = sqlite3.connect(path, timeout=30.0)
@@ -142,6 +173,88 @@ def mark_suppressed(
         conn.commit()
     finally:
         conn.close()
+
+
+def enqueue_items(items: list[dict[str, Any]], db_path: str | None = None) -> dict[str, int]:
+    return store_queue.enqueue_items(items, db_path=_resolve_db_path(db_path))
+
+
+def claim_batch(
+    worker_id: str,
+    limit: int = 10,
+    lease_seconds: float | int = 300,
+    db_path: str | None = None,
+) -> list[dict[str, Any]]:
+    return store_queue.claim_batch(
+        worker_id=worker_id,
+        limit=limit,
+        lease_seconds=lease_seconds,
+        db_path=_resolve_db_path(db_path),
+    )
+
+
+def heartbeat_lease(
+    item_hashes: list[str],
+    worker_id: str,
+    lease_seconds: float | int = 300,
+    db_path: str | None = None,
+) -> int:
+    return store_queue.heartbeat_lease(
+        item_hashes=item_hashes,
+        worker_id=worker_id,
+        lease_seconds=lease_seconds,
+        db_path=_resolve_db_path(db_path),
+    )
+
+
+def ack_items(
+    item_hashes: list[str],
+    status: str = "done",
+    reason: str = "",
+    db_path: str | None = None,
+    record_processed: bool = True,
+) -> int:
+    return store_queue.ack_items(
+        item_hashes=item_hashes,
+        status=status,
+        reason=reason,
+        db_path=_resolve_db_path(db_path),
+        record_processed=record_processed,
+    )
+
+
+def fail_item(
+    item_hash: str,
+    error: str = "",
+    requeue: bool = True,
+    max_attempts: int = 5,
+    db_path: str | None = None,
+) -> str:
+    return store_queue.fail_item(
+        item_hash=item_hash,
+        error=error,
+        requeue=requeue,
+        max_attempts=max_attempts,
+        db_path=_resolve_db_path(db_path),
+    )
+
+
+def queue_stats(db_path: str | None = None) -> dict[str, int]:
+    return store_queue.queue_stats(db_path=_resolve_db_path(db_path))
+
+
+def list_pending(limit: int = 200, db_path: str | None = None) -> list[dict[str, Any]]:
+    return store_queue.list_pending(limit=limit, db_path=_resolve_db_path(db_path))
+
+
+def migrate_json_backlog(
+    json_path: str | None = None,
+    db_path: str | None = None,
+) -> dict[str, int]:
+    return store_queue.migrate_json_backlog(
+        json_path=_resolve_backlog_path(json_path),
+        db_path=_resolve_db_path(db_path),
+    )
 
 
 def _is_pid_alive(pid: int) -> bool:
@@ -329,22 +442,44 @@ def _atomic_write_json(path: str, data: list[dict[str, Any]]) -> None:
         raise
 
 
-def load_backlog(backlog_path: str | None = None) -> list[dict[str, Any]]:
-    path = backlog_path or config.BACKLOG_FILE
+def load_backlog(
+    backlog_path: str | None = None,
+    db_path: str | None = None,
+) -> list[dict[str, Any]]:
+    path = _resolve_backlog_path(backlog_path)
     with acquire_file_lock(_backlog_lock_path(path), timeout=30.0):
-        return _read_backlog_unlocked(path)
+        items = _read_backlog_unlocked(path)
+    if items:
+        return items
+    if _should_sync_ingest_queue(backlog_path, db_path):
+        return list_pending(db_path=db_path)
+    return items
 
 
-def save_backlog(items: list[dict[str, Any]], backlog_path: str | None = None) -> None:
-    path = backlog_path or config.BACKLOG_FILE
+def save_backlog(
+    items: list[dict[str, Any]],
+    backlog_path: str | None = None,
+    db_path: str | None = None,
+) -> None:
+    path = _resolve_backlog_path(backlog_path)
+    items_list = list(items)
     with acquire_file_lock(_backlog_lock_path(path), timeout=30.0):
-        _atomic_write_json(path, list(items))
+        _atomic_write_json(path, items_list)
+    if _should_sync_ingest_queue(backlog_path, db_path):
+        dict_items = [it for it in items_list if isinstance(it, dict)]
+        if dict_items:
+            enqueue_items(dict_items, db_path=db_path)
 
 
-def append_to_backlog(items: list[dict[str, Any]], backlog_path: str | None = None) -> int:
-    path = backlog_path or config.BACKLOG_FILE
+def append_to_backlog(
+    items: list[dict[str, Any]],
+    backlog_path: str | None = None,
+    db_path: str | None = None,
+) -> int:
+    path = _resolve_backlog_path(backlog_path)
     if not items:
         return 0
+    added_items: list[dict[str, Any]] = []
     with acquire_file_lock(_backlog_lock_path(path), timeout=30.0):
         existing = _read_backlog_unlocked(path)
         seen_links: set[str] = set()
@@ -373,7 +508,9 @@ def append_to_backlog(items: list[dict[str, Any]], backlog_path: str | None = No
                 continue
             if t_hash and t_hash in seen_text_hashes:
                 continue
-            existing.append(dict(item))
+            copy_item = dict(item)
+            existing.append(copy_item)
+            added_items.append(copy_item)
             if l_canon:
                 seen_links.add(l_canon)
             if t_hash:
@@ -382,11 +519,33 @@ def append_to_backlog(items: list[dict[str, Any]], backlog_path: str | None = No
 
         if added > 0 or not os.path.exists(path):
             _atomic_write_json(path, existing)
-        return added
+
+    if added_items and _should_sync_ingest_queue(backlog_path, db_path):
+        enqueue_items(added_items, db_path=db_path)
+    return added
 
 
-def remove_from_backlog(keys_or_texts: Iterable[str], backlog_path: str | None = None) -> int:
-    path = backlog_path or config.BACKLOG_FILE
+add_to_backlog = append_to_backlog
+
+
+def enqueue_backlog_items(
+    items: list[dict[str, Any]],
+    db_path: str | None = None,
+    backlog_path: str | None = None,
+) -> dict[str, int]:
+    """Enqueue items into SQLite ingest_queue (and mirror to JSON if backlog_path is set)."""
+    stats = enqueue_items(items, db_path=db_path)
+    if backlog_path is not None or globals().get("BACKLOG_FILE") is not None:
+        append_to_backlog(items, backlog_path=backlog_path, db_path=db_path)
+    return stats
+
+
+def remove_from_backlog(
+    keys_or_texts: Iterable[str],
+    backlog_path: str | None = None,
+    db_path: str | None = None,
+) -> int:
+    path = _resolve_backlog_path(backlog_path)
     raw_targets: set[str] = set()
     canon_targets: set[str] = set()
     hash_targets: set[str] = set()
@@ -405,38 +564,47 @@ def remove_from_backlog(keys_or_texts: Iterable[str], backlog_path: str | None =
     if not raw_targets:
         return 0
 
+    removed = 0
     with acquire_file_lock(_backlog_lock_path(path), timeout=30.0):
         existing = _read_backlog_unlocked(path)
-        if not existing:
-            return 0
-        kept: list[dict[str, Any]] = []
-        removed = 0
-        for item in existing:
-            if not isinstance(item, dict):
-                kept.append(item)
-                continue
-            l_raw = str(item.get("link", "") or "").strip()
-            l_canon = http_client.canonicalize_url(l_raw) if l_raw else ""
-            t_raw = str(item.get("text", "") or "").strip()
-            t_hash = get_hash(t_raw) if t_raw else ""
-            t_raw_hash = _raw_md5(t_raw) if t_raw else ""
-            l_hash = get_hash(l_raw) if l_raw else ""
-            l_raw_hash = _raw_md5(l_raw) if l_raw else ""
+        if existing:
+            kept: list[dict[str, Any]] = []
+            for item in existing:
+                if not isinstance(item, dict):
+                    kept.append(item)
+                    continue
+                l_raw = str(item.get("link", "") or "").strip()
+                l_canon = http_client.canonicalize_url(l_raw) if l_raw else ""
+                t_raw = str(item.get("text", "") or "").strip()
+                t_hash = get_hash(t_raw) if t_raw else ""
+                t_raw_hash = _raw_md5(t_raw) if t_raw else ""
+                l_hash = get_hash(l_raw) if l_raw else ""
+                l_raw_hash = _raw_md5(l_raw) if l_raw else ""
 
-            matched = (
-                (l_raw and l_raw in raw_targets)
-                or (l_canon and l_canon in canon_targets)
-                or (l_hash and l_hash in hash_targets)
-                or (l_raw_hash and l_raw_hash in hash_targets)
-                or (t_raw and t_raw in raw_targets)
-                or (t_hash and t_hash in hash_targets)
-                or (t_raw_hash and t_raw_hash in hash_targets)
-            )
-            if matched:
-                removed += 1
-            else:
-                kept.append(item)
+                matched = (
+                    (l_raw and l_raw in raw_targets)
+                    or (l_canon and l_canon in canon_targets)
+                    or (l_hash and l_hash in hash_targets)
+                    or (l_raw_hash and l_raw_hash in hash_targets)
+                    or (t_raw and t_raw in raw_targets)
+                    or (t_hash and t_hash in hash_targets)
+                    or (t_raw_hash and t_raw_hash in hash_targets)
+                )
+                if matched:
+                    removed += 1
+                else:
+                    kept.append(item)
 
-        if removed > 0:
-            _atomic_write_json(path, kept)
-        return removed
+            if removed > 0:
+                _atomic_write_json(path, kept)
+
+    if _should_sync_ingest_queue(backlog_path, db_path):
+        acked = store_queue.ack_items(
+            list(raw_targets),
+            status="done",
+            db_path=_resolve_db_path(db_path),
+            record_processed=False,
+        )
+        if removed == 0:
+            removed = acked
+    return removed

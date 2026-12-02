@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from copy import copy
 import datetime as dt
+import gc
 import os
+import sqlite3
+import sys
 import time
 from typing import Any
 
@@ -10,11 +13,21 @@ from openpyxl import load_workbook
 from openpyxl.styles import Font, PatternFill
 import pandas as pd
 
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from src.store import export_excel, identity, import_excel, writer
+
 from . import config
 from . import dates
 from . import http_client
 from . import queue_store
-from . import store
+
+EXCEL_FILE: str | None = None
+DB_FILE: str | None = None
+
+_DEFAULT_REPO_DB = os.path.normcase(os.path.abspath(config.PROCESSED_SQLITE_DB))
 
 COLUMN_ORDER = [
     "Category",
@@ -167,7 +180,73 @@ def _save_pending_csv(backup_path: str, df: pd.DataFrame) -> None:
     os.replace(tmp_csv, abs_backup)
 
 
-def export_to_excel(opportunities, output_path, replace_links=None) -> bool:
+def _resolve_excel_path(output_path: str | None) -> str:
+    target = (
+        output_path
+        or globals().get("EXCEL_FILE")
+        or getattr(config, "EXCEL_FILE", None)
+        or config.OUTPUT_EXCEL_FILE
+    )
+    return os.path.abspath(target)
+
+
+def _resolve_db_path(abs_output: str, db_path: str | None = None) -> str:
+    if db_path:
+        return db_path
+    mod_db = globals().get("DB_FILE")
+    if mod_db:
+        return mod_db
+    cfg_db = getattr(config, "DB_FILE", None)
+    if cfg_db:
+        return cfg_db
+    cfg_sqlite = config.PROCESSED_SQLITE_DB
+    if os.path.normcase(os.path.abspath(cfg_sqlite)) != _DEFAULT_REPO_DB:
+        return cfg_sqlite
+    default_excel = os.path.abspath(
+        globals().get("EXCEL_FILE") or getattr(config, "OUTPUT_EXCEL_FILE", "")
+    )
+    if default_excel and os.path.normcase(abs_output) == os.path.normcase(default_excel):
+        return cfg_sqlite
+    return os.path.join(os.path.dirname(abs_output), "data", "processed_history.db")
+
+
+def _existing_opportunity_keys(db_path: str) -> set[str]:
+    if not os.path.exists(db_path):
+        return set()
+    conn = sqlite3.connect(db_path, timeout=30.0)
+    try:
+        has_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='opportunities'"
+        ).fetchone()
+        if has_table is None:
+            return set()
+        return {
+            str(r[0])
+            for r in conn.execute("SELECT canonical_key FROM opportunities").fetchall()
+            if r and r[0]
+        }
+    finally:
+        conn.close()
+
+
+def _dedupe_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    deduped: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in rows:
+        ckey = identity.canonical_key_for_row(row)
+        if not ckey or ckey == "nolink::::" or ckey in seen:
+            continue
+        seen.add(ckey)
+        deduped.append(row)
+    return deduped
+
+
+def export_to_excel(
+    opportunities,
+    output_path: str | None = None,
+    replace_links=None,
+    db_path: str | None = None,
+) -> bool:
     if not opportunities:
         print("No opportunities to export.")
         return False
@@ -218,182 +297,179 @@ def export_to_excel(opportunities, output_path, replace_links=None) -> bool:
         print("No valid opportunities to export.")
         return False
 
-    df = pd.DataFrame(data)
-    abs_output = os.path.abspath(output_path)
-    default_excel = os.path.abspath(getattr(config, "OUTPUT_EXCEL_FILE", ""))
-    is_canonical_target = bool(default_excel) and (
-        os.path.normcase(abs_output) == os.path.normcase(default_excel)
+    df = _normalize_frame_columns(pd.DataFrame(data), today_date)
+    abs_output = _resolve_excel_path(output_path)
+    target_db = _resolve_db_path(abs_output, db_path=db_path)
+    backup_path = os.path.join(os.path.dirname(abs_output), "data", "pending_exports.csv")
+
+    existing_keys = _existing_opportunity_keys(target_db)
+    if not existing_keys and os.path.exists(abs_output):
+        import_excel.import_workbook(abs_output, db_path=target_db)
+        existing_keys = _existing_opportunity_keys(target_db)
+
+    pending_rows: list[dict[str, Any]] = []
+    if os.path.exists(backup_path):
+        try:
+            print("Found pending exports from a previous run. Merging them in...")
+            pending_rows = pd.read_csv(backup_path, keep_default_na=False).to_dict("records")
+        except Exception as e:
+            print(f"Warning: could not read pending_exports.csv: {e}")
+
+    combined_rows = _dedupe_rows(
+        (data + pending_rows) if replace_links else (pending_rows + data)
     )
-    if is_canonical_target:
-        store.upsert_opportunities(
-            data,
-            replace_keys=replace_links,
-            evaluator="exporter",
-            bootstrap_excel=abs_output,
+    replace_keys = {
+        identity.canonical_key_for_row(k)
+        if str(k).lower().startswith(("http://", "https://"))
+        else str(k).strip()
+        for k in (replace_links or [])
+        if str(k or "").strip()
+    }
+    rows_to_upsert = [
+        row
+        for row in combined_rows
+        if (ckey := identity.canonical_key_for_row(row)) not in existing_keys
+        or ckey in replace_keys
+    ]
+    if replace_keys:
+        replaced_count = sum(
+            1 for row in rows_to_upsert if identity.canonical_key_for_row(row) in existing_keys
+        )
+        if replaced_count:
+            print(f"Replacing {replaced_count} existing row(s) with the new evaluation.")
+
+    if rows_to_upsert:
+        writer.upsert_opportunities(
+            rows_to_upsert,
+            db_path=target_db,
+            evaluation_model="exporter",
         )
 
-    backup_path = os.path.join(os.path.dirname(abs_output), "data", "pending_exports.csv")
-    lock_file = abs_output + ".lock"
-    with queue_store.acquire_file_lock(lock_file, timeout=30.0):
-        if os.path.exists(backup_path):
+    max_retries = 3
+    success = False
+    tmp_xlsx = abs_output + ".tmp.xlsx"
+    for attempt in range(max_retries):
+        if os.path.exists(tmp_xlsx):
+            gc.collect()
             try:
-                print("Found pending exports from a previous run. Merging them in...")
-                backup_df = pd.read_csv(backup_path, keep_default_na=False)
-                df = pd.concat([df, backup_df], ignore_index=True) if replace_links else pd.concat([backup_df, df], ignore_index=True)
-            except Exception as e:
-                print(f"Warning: could not read pending_exports.csv: {e}")
-
-        extra_sheets: list[dict[str, Any]] = []
-        if os.path.exists(abs_output):
-            existing_df = pd.read_excel(abs_output, sheet_name=0, keep_default_na=False)
-            extra_sheets = _snapshot_extra_sheets(abs_output)
-
-            replace_raw = {str(l).strip() for l in (replace_links or []) if str(l).strip()}
-            replace_canon = {
-                http_client.canonicalize_url(l)
-                for l in replace_raw
-                if l.lower().startswith(("http://", "https://"))
-            }
-            if (replace_raw or replace_canon) and "Link" in existing_df.columns:
-                existing_links = existing_df["Link"].astype(str).str.strip()
-                existing_canon = existing_links.apply(
-                    lambda u: http_client.canonicalize_url(u)
-                    if u.lower().startswith(("http://", "https://"))
-                    else u
-                )
-                stale = existing_links.isin(replace_raw) | existing_canon.isin(replace_canon)
-                if stale.any():
-                    print(f"Replacing {int(stale.sum())} existing row(s) with the new evaluation.")
-                existing_df = existing_df[~stale]
-
-            combined_df = pd.concat([df, existing_df], ignore_index=True) if replace_links else pd.concat([existing_df, df], ignore_index=True)
-        else:
-            combined_df = df.copy()
-
-        combined_df["_dedupe_key"] = combined_df.apply(_dedupe_key_for_series, axis=1)
-        combined_df.drop_duplicates(subset=["_dedupe_key"], keep="first", inplace=True)
-        combined_df.drop(columns=["_dedupe_key"], inplace=True)
-
-        df_to_save = _normalize_frame_columns(combined_df, today_date)
-
-        out_dir = os.path.dirname(abs_output)
-        if out_dir:
-            os.makedirs(out_dir, exist_ok=True)
-
-        tmp_xlsx = abs_output + ".tmp.xlsx"
-        max_retries = 3
-        success = False
-
-        for attempt in range(max_retries):
-            try:
-                df_to_save.to_excel(tmp_xlsx, index=False)
-                if extra_sheets:
-                    _restore_extra_sheets(tmp_xlsx, extra_sheets)
-                apply_excel_formatting(tmp_xlsx)
-                os.replace(tmp_xlsx, abs_output)
-                success = True
-                break
-            except PermissionError:
-                if os.path.exists(tmp_xlsx):
-                    try:
-                        os.remove(tmp_xlsx)
-                    except OSError:
-                        pass
-                if attempt < max_retries - 1:
-                    print(
-                        f"Excel file is open in another program. Retrying in 2 seconds... "
-                        f"(Attempt {attempt + 1}/{max_retries})"
-                    )
-                    time.sleep(2)
-                else:
-                    print(f"CRITICAL: Could not write to {abs_output} because it is open in Excel.")
-                    print(f"Saving data to backup queue: {backup_path}")
-                    try:
-                        _save_pending_csv(backup_path, df)
-                        return True
-                    except Exception as csv_err:
-                        print(f"Failed to save backup queue: {csv_err}")
-                        return False
-            except Exception as e:
-                if os.path.exists(tmp_xlsx):
-                    try:
-                        os.remove(tmp_xlsx)
-                    except OSError:
-                        pass
-                print(f"Failed to write Excel workbook: {e}")
-                return False
-
-        if success and os.path.exists(backup_path):
-            try:
-                os.remove(backup_path)
-                print("Cleared pending backup queue.")
+                os.remove(tmp_xlsx)
             except OSError:
                 pass
+        try:
+            if export_excel.export_projection(excel_path=abs_output, db_path=target_db):
+                success = True
+                break
+        except PermissionError:
+            pass
+        except IndexError as e:
+            if "At least one sheet must be visible" not in str(e):
+                print(f"Failed to write Excel workbook: {e}")
+                return False
+            gc.collect()
+            if os.path.exists(tmp_xlsx):
+                try:
+                    os.remove(tmp_xlsx)
+                except OSError:
+                    pass
+        except Exception as e:
+            print(f"Failed to write Excel workbook: {e}")
+            return False
 
-        return success
+        if attempt < max_retries - 1:
+            print(
+                f"Excel file is open in another program. Retrying in 2 seconds... "
+                f"(Attempt {attempt + 1}/{max_retries})"
+            )
+            time.sleep(2)
+        else:
+            print(f"CRITICAL: Could not write to {abs_output} because it is open in Excel.")
+            print(f"Saving data to backup queue: {backup_path}")
+            try:
+                with queue_store.acquire_file_lock(backup_path + ".lock", timeout=30.0):
+                    _save_pending_csv(backup_path, df)
+                return True
+            except Exception as csv_err:
+                print(f"Failed to save backup queue: {csv_err}")
+                return False
+
+    if success and os.path.exists(backup_path):
+        try:
+            os.remove(backup_path)
+            print("Cleared pending backup queue.")
+        except OSError:
+            pass
+
+    return success
+
+
+def _format_worksheet(ws) -> None:
+    green_fill = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
+    yellow_fill = PatternFill(start_color="FFEB9C", end_color="FFEB9C", fill_type="solid")
+    red_fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
+
+    score_col_idx = None
+    for col in range(1, ws.max_column + 1):
+        if ws.cell(row=1, column=col).value == "Match Score":
+            score_col_idx = col
+            break
+
+    if score_col_idx:
+        for row in range(2, ws.max_row + 1):
+            score_val = ws.cell(row=row, column=score_col_idx).value
+            try:
+                score = int(float(score_val))
+            except (ValueError, TypeError):
+                continue
+            if score >= 75:
+                fill = green_fill
+            elif score >= 50:
+                fill = yellow_fill
+            else:
+                fill = red_fill
+            for col in range(1, ws.max_column + 1):
+                ws.cell(row=row, column=col).fill = fill
+
+    for col in ws.columns:
+        max_length = 0
+        column = col[0].column_letter
+        for cell in col:
+            val_str = str(cell.value or "")
+            if len(val_str) > max_length:
+                max_length = len(val_str)
+        adjusted_width = min(max_length + 2, 50)
+        ws.column_dimensions[column].width = adjusted_width
+
+    link_col_idx = None
+    for col in range(1, ws.max_column + 1):
+        if ws.cell(row=1, column=col).value == "Link":
+            link_col_idx = col
+            break
+
+    if link_col_idx:
+        for row in range(2, ws.max_row + 1):
+            cell = ws.cell(row=row, column=link_col_idx)
+            if cell.value and isinstance(cell.value, str) and cell.value.startswith("http"):
+                cell.hyperlink = cell.value
+                cell.font = Font(
+                    name=cell.font.name,
+                    size=cell.font.size,
+                    bold=cell.font.bold,
+                    italic=cell.font.italic,
+                    color="0563C1",
+                    underline="single",
+                )
 
 
 def apply_excel_formatting(file_path):
     wb = load_workbook(file_path)
     try:
-        ws = wb.active
-
-        green_fill = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
-        yellow_fill = PatternFill(start_color="FFEB9C", end_color="FFEB9C", fill_type="solid")
-        red_fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
-
-        score_col_idx = None
-        for col in range(1, ws.max_column + 1):
-            if ws.cell(row=1, column=col).value == "Match Score":
-                score_col_idx = col
-                break
-
-        if score_col_idx:
-            for row in range(2, ws.max_row + 1):
-                score_val = ws.cell(row=row, column=score_col_idx).value
-                try:
-                    score = int(float(score_val))
-                except (ValueError, TypeError):
-                    continue
-                if score >= 75:
-                    fill = green_fill
-                elif score >= 50:
-                    fill = yellow_fill
-                else:
-                    fill = red_fill
-                for col in range(1, ws.max_column + 1):
-                    ws.cell(row=row, column=col).fill = fill
-
-        for col in ws.columns:
-            max_length = 0
-            column = col[0].column_letter
-            for cell in col:
-                val_str = str(cell.value or "")
-                if len(val_str) > max_length:
-                    max_length = len(val_str)
-            adjusted_width = min(max_length + 2, 50)
-            ws.column_dimensions[column].width = adjusted_width
-
-        link_col_idx = None
-        for col in range(1, ws.max_column + 1):
-            if ws.cell(row=1, column=col).value == "Link":
-                link_col_idx = col
-                break
-
-        if link_col_idx:
-            for row in range(2, ws.max_row + 1):
-                cell = ws.cell(row=row, column=link_col_idx)
-                if cell.value and isinstance(cell.value, str) and cell.value.startswith("http"):
-                    cell.hyperlink = cell.value
-                    cell.font = Font(
-                        name=cell.font.name,
-                        size=cell.font.size,
-                        bold=cell.font.bold,
-                        italic=cell.font.italic,
-                        color="0563C1",
-                        underline="single",
-                    )
-
+        targets = [wb.active]
+        if "Archive_Done_Applied" in wb.sheetnames:
+            arch_ws = wb["Archive_Done_Applied"]
+            if arch_ws is not wb.active:
+                targets.append(arch_ws)
+        for ws in targets:
+            _format_worksheet(ws)
         wb.save(file_path)
     finally:
         wb.close()

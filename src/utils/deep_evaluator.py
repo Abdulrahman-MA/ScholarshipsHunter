@@ -1,5 +1,6 @@
 import argparse
 import os
+import sqlite3
 import sys
 import time
 from typing import Any
@@ -13,21 +14,25 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from src.store import export_excel, identity, import_excel, writer
+
 if __package__ and __package__.startswith("src."):
     from src.core import config
     from src.core import dates
-    from src.core import exporter
     from src.core import matcher
-    from src.core import queue_store
-    from src.core import store
 else:
     sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from core import config
     from core import dates
-    from core import exporter
     from core import matcher
-    from core import queue_store
-    from core import store
+
+EXCEL_FILE: str | None = None
+DB_FILE: str | None = None
+_DEFAULT_REPO_DB = os.path.normcase(os.path.abspath(config.PROCESSED_SQLITE_DB))
 
 SKIP_STATUSES = {"done", "applied", "completed", "submitted", "delete", "deleted", "skip", "dismiss"}
 MERGED_COLUMNS = (
@@ -41,11 +46,71 @@ MERGED_COLUMNS = (
 )
 
 
-def _is_canonical_excel(excel_path: str) -> bool:
-    default_excel = os.path.abspath(getattr(config, "OUTPUT_EXCEL_FILE", ""))
-    return bool(default_excel) and (
-        os.path.normcase(os.path.abspath(excel_path)) == os.path.normcase(default_excel)
+def _resolve_excel_path(excel_path: str | None = None) -> str:
+    target = (
+        excel_path
+        or globals().get("EXCEL_FILE")
+        or getattr(config, "EXCEL_FILE", None)
+        or config.OUTPUT_EXCEL_FILE
     )
+    return os.path.abspath(target)
+
+
+def _resolve_db_path(abs_excel: str, db_path: str | None = None) -> str:
+    if db_path:
+        return db_path
+    mod_db = globals().get("DB_FILE")
+    if mod_db:
+        return mod_db
+    cfg_db = getattr(config, "DB_FILE", None)
+    if cfg_db:
+        return cfg_db
+    cfg_sqlite = config.PROCESSED_SQLITE_DB
+    if os.path.normcase(os.path.abspath(cfg_sqlite)) != _DEFAULT_REPO_DB:
+        return cfg_sqlite
+    default_excel = os.path.abspath(
+        globals().get("EXCEL_FILE") or getattr(config, "OUTPUT_EXCEL_FILE", "")
+    )
+    if default_excel and os.path.normcase(abs_excel) == os.path.normcase(default_excel):
+        return cfg_sqlite
+    return os.path.join(os.path.dirname(abs_excel), "data", "processed_history.db")
+
+
+def _count_opportunities(db_path: str) -> int:
+    if not os.path.exists(db_path):
+        return 0
+    conn = sqlite3.connect(db_path, timeout=30.0)
+    try:
+        has_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='opportunities'"
+        ).fetchone()
+        if has_table is None:
+            return 0
+        return int(conn.execute("SELECT COUNT(*) FROM opportunities").fetchone()[0])
+    finally:
+        conn.close()
+
+
+def _db_row_to_excel_dict(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "canonical_key": row.get("canonical_key", ""),
+        "Category": row.get("category", "") or "",
+        "Title": row.get("title", "") or "",
+        "Type": row.get("opp_type", "") or "",
+        "Deadline": row.get("deadline", "") or "Unspecified",
+        "Funding": row.get("funding", "") or "",
+        "Fields": row.get("fields", "") or "",
+        "Link": row.get("link", "") or "",
+        "Action Items": row.get("action_items", "") or "",
+        "Institution/Country": row.get("institution", "") or "",
+        "Scraped Date": row.get("scraped_date", "") or "",
+        "Web Source": row.get("web_source", "") or "",
+        "Match Score": row.get("match_score") if row.get("match_score") is not None else "",
+        "AI Rationale": row.get("ai_rationale", "") or "",
+        "Deep Checked": row.get("deep_checked", "") or "",
+        "Status": row.get("status", "Active") or "Active",
+        "archived": row.get("archived", 0),
+    }
 
 
 def _extract_updates_by_key(
@@ -54,11 +119,7 @@ def _extract_updates_by_key(
     updates_by_key: dict[str, dict[str, Any]] = {}
     if isinstance(updates_or_df, pd.DataFrame):
         for row in updates_or_df.to_dict("records"):
-            ckey = store.canonical_key_for_row(
-                row.get("Link", ""),
-                row.get("Title", ""),
-                row.get("Institution/Country", ""),
-            )
+            ckey = identity.canonical_key_for_row(row)
             upd = {col: row[col] for col in MERGED_COLUMNS if col in row}
             if upd:
                 updates_by_key[ckey] = upd
@@ -73,11 +134,7 @@ def _extract_updates_by_key(
         for row in updates_or_df:
             if not isinstance(row, dict):
                 continue
-            ckey = str(row.get("canonical_key") or "").strip() or store.canonical_key_for_row(
-                row.get("Link", ""),
-                row.get("Title", ""),
-                row.get("Institution/Country", ""),
-            )
+            ckey = identity.canonical_key_for_row(row)
             upd = {col: row[col] for col in MERGED_COLUMNS if col in row}
             if upd:
                 updates_by_key[ckey] = upd
@@ -86,115 +143,70 @@ def _extract_updates_by_key(
 
 def save_df_safely(
     updates_or_df: pd.DataFrame | dict[str, dict[str, Any]] | list[dict[str, Any]],
-    excel_path: str,
+    excel_path: str | None = None,
+    db_path: str | None = None,
 ) -> bool:
-    abs_excel = os.path.abspath(excel_path)
-    lock_path = abs_excel + ".lock"
-    is_canonical = _is_canonical_excel(abs_excel)
-    if is_canonical:
-        store.bootstrap_from_excel_if_empty(excel_path=abs_excel)
+    abs_excel = _resolve_excel_path(excel_path)
+    target_db = _resolve_db_path(abs_excel, db_path=db_path)
 
-    updates_by_key = _extract_updates_by_key(updates_or_df)
-    updated_full_rows: list[dict[str, Any]] = []
-
-    with queue_store.acquire_file_lock(lock_path, timeout=30.0):
-        extra_sheets: list[dict[str, Any]] = []
-        active_sheet_name = "Sheet1"
+    if _count_opportunities(target_db) == 0:
         if os.path.exists(abs_excel):
-            try:
-                with pd.ExcelFile(abs_excel) as xf:
-                    if xf.sheet_names:
-                        active_sheet_name = xf.sheet_names[0]
-                    live_df = pd.read_excel(xf, sheet_name=active_sheet_name, keep_default_na=False)
-                extra_sheets = [
-                    s
-                    for s in exporter._snapshot_extra_sheets(abs_excel)
-                    if s.get("title") != active_sheet_name
-                ]
-            except Exception as e:
-                print(f"  [!] Error reading live Excel before save: {e}")
-                return False
-
-            needed_cols = {col for upd in updates_by_key.values() for col in upd}
-            for col in needed_cols:
-                if col not in live_df.columns:
-                    live_df[col] = ""
-                else:
-                    live_df[col] = live_df[col].astype(object)
-
-            if updates_by_key:
-                has_link = "Link" in live_df.columns
-                has_title = "Title" in live_df.columns
-                has_inst = "Institution/Country" in live_df.columns
-                for row_idx in live_df.index:
-                    ckey = store.canonical_key_for_row(
-                        live_df.at[row_idx, "Link"] if has_link else "",
-                        live_df.at[row_idx, "Title"] if has_title else "",
-                        live_df.at[row_idx, "Institution/Country"] if has_inst else "",
-                    )
-                    upd = updates_by_key.get(ckey)
-                    if upd is None:
-                        continue
-                    for col, val in upd.items():
-                        live_df.at[row_idx, col] = val
-                    merged_row = live_df.loc[row_idx].to_dict()
-                    merged_row["archived"] = 0
-                    updated_full_rows.append(merged_row)
-        elif isinstance(updates_or_df, pd.DataFrame):
-            live_df = updates_or_df.copy()
-            updated_full_rows = [{**r, "archived": 0} for r in live_df.to_dict("records")]
-        else:
+            import_excel.import_workbook(abs_excel, db_path=target_db)
+        elif not isinstance(updates_or_df, pd.DataFrame):
             print(f"  [!] Error: Cannot save updates because {abs_excel} does not exist.")
             return False
 
-        parent_dir = os.path.dirname(abs_excel)
-        if parent_dir:
-            os.makedirs(parent_dir, exist_ok=True)
+    conn = writer._connect(target_db)
+    try:
+        existing_by_key = {
+            str(r["canonical_key"]): _db_row_to_excel_dict(dict(r))
+            for r in conn.execute("SELECT * FROM opportunities").fetchall()
+        }
+    finally:
+        conn.close()
 
-        tmp_path = abs_excel + ".tmp.xlsx"
-        saved = False
-        for attempt in range(3):
-            try:
-                with pd.ExcelWriter(tmp_path, engine="openpyxl") as writer:
-                    live_df.to_excel(writer, sheet_name=active_sheet_name, index=False)
-                if extra_sheets:
-                    exporter._restore_extra_sheets(tmp_path, extra_sheets)
-                exporter.apply_excel_formatting(tmp_path)
-                os.replace(tmp_path, abs_excel)
-                saved = True
-                break
-            except PermissionError:
-                if os.path.exists(tmp_path):
-                    try:
-                        os.remove(tmp_path)
-                    except OSError:
-                        pass
-                if attempt < 2:
-                    print(f"  [!] Excel file is open! Retrying in 2 seconds... ({attempt + 1}/3)")
-                    time.sleep(2)
-                else:
-                    print(f"  [!] CRITICAL: PermissionError saving {abs_excel}. Please close Excel!")
-                    return False
-            except Exception as e:
-                if os.path.exists(tmp_path):
-                    try:
-                        os.remove(tmp_path)
-                    except OSError:
-                        pass
-                print(f"  [!] Error saving Excel: {e}")
-                return False
+    merged_rows: list[dict[str, Any]] = []
+    if isinstance(updates_or_df, pd.DataFrame):
+        for rec in updates_or_df.to_dict("records"):
+            ckey = identity.canonical_key_for_row(rec)
+            base = dict(existing_by_key.get(ckey, {}))
+            base.update(rec)
+            base["canonical_key"] = ckey
+            base.setdefault("archived", 0)
+            merged_rows.append(base)
+    else:
+        updates_by_key = _extract_updates_by_key(updates_or_df)
+        for ckey, upd in updates_by_key.items():
+            base = existing_by_key.get(ckey)
+            if base is None:
+                continue
+            merged = dict(base)
+            merged.update(upd)
+            merged["canonical_key"] = ckey
+            merged_rows.append(merged)
 
-        if not saved:
-            return False
-
-    if is_canonical and updated_full_rows:
-        store.upsert_opportunities(
-            updated_full_rows,
-            allow_overwrite=True,
-            evaluator="deep_evaluator",
-            bootstrap_excel=None,
+    if merged_rows:
+        writer.upsert_opportunities(
+            merged_rows,
+            db_path=target_db,
+            source_default="deep_evaluator",
+            evaluation_model="deep_evaluator",
         )
-    return True
+
+    for attempt in range(3):
+        try:
+            if export_excel.export_projection(excel_path=abs_excel, db_path=target_db):
+                return True
+        except Exception as e:
+            print(f"  [!] Error saving Excel projection: {e}")
+            return False
+        if attempt < 2:
+            print(f"  [!] Excel file is open! Retrying in 2 seconds... ({attempt + 1}/3)")
+            time.sleep(2)
+        else:
+            print(f"  [!] CRITICAL: PermissionError saving {abs_excel}. Please close Excel!")
+            return False
+    return False
 
 
 def run(limit=None, all_sources=True, auto=False) -> bool:
@@ -202,19 +214,37 @@ def run(limit=None, all_sources=True, auto=False) -> bool:
     print(" Deep Website Evaluator & Verification Engine ")
     print("=" * 60)
 
-    excel_path = config.OUTPUT_EXCEL_FILE
-    if not os.path.exists(excel_path):
-        print(f"Error: Could not find {excel_path}")
+    excel_path = _resolve_excel_path(None)
+    target_db = _resolve_db_path(excel_path, None)
+
+    if _count_opportunities(target_db) == 0:
+        if not os.path.exists(excel_path):
+            print(f"Error: Could not find {excel_path}")
+            return False
+        import_excel.import_workbook(excel_path, db_path=target_db)
+
+    print(f"Loading canonical store ({target_db})...")
+    try:
+        conn = writer._connect(target_db)
+        try:
+            opp_cols = writer._table_columns(conn, "opportunities")
+            arch_col = writer._archive_column_names(opp_cols)[0]
+            rows = [
+                _db_row_to_excel_dict(dict(r))
+                for r in conn.execute(
+                    f"SELECT * FROM opportunities WHERE {arch_col} = 0 ORDER BY id ASC"
+                ).fetchall()
+            ]
+        finally:
+            conn.close()
+        df = pd.DataFrame(rows)
+    except Exception as e:
+        print(f"Failed to read canonical store: {e}")
         return False
 
-    print(f"Loading {excel_path}...")
-    lock_path = os.path.abspath(excel_path) + ".lock"
-    try:
-        with queue_store.acquire_file_lock(lock_path, timeout=30.0):
-            df = pd.read_excel(excel_path, sheet_name=0, keep_default_na=False)
-    except Exception as e:
-        print(f"Failed to read Excel file. Please make sure it is closed! Error: {e}")
-        return False
+    if df.empty:
+        print("\nAll eligible scholarships are already Deep Checked! (0 unchecked links remaining)")
+        return True
 
     if "Deep Checked" not in df.columns:
         df["Deep Checked"] = ""
@@ -305,7 +335,7 @@ def run(limit=None, all_sources=True, auto=False) -> bool:
                     title = str(row.get("Title", "Unknown Title"))
                     url = str(row.get("Link", "")).strip()
                     inst = str(row.get("Institution/Country", "")).strip()
-                    ckey = store.canonical_key_for_row(url, title, inst)
+                    ckey = str(row.get("canonical_key") or "").strip() or identity.canonical_key_for_row(url, title, inst)
 
                     print(f"[{count}/{len(target_indices)}] Deep checking: {title[:55]}")
                     print(f"  -> Visiting: {url}")
