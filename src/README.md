@@ -6,6 +6,7 @@ Top-level source tree for ScholarshipsHunter: modular 5-stage ingestion/hydratio
 ## Child Subsystem Contracts (Peanuts)
 | Subsystem | Contract | Responsibility |
 | --- | --- | --- |
+| `src/ai/` | [ai/README.md](ai/README.md) | Model registry & health checks (`config/models.yaml`, `registry.py`), shared prompt builder (`prompts.py`), System-1 `DecisionGate` (`decisions.py`), fast/strong tiered extraction (`extract.py`), frozen SHA-256 gold harness (`gold.py`), and `python -m src.ai` CLI. |
 | `src/pipeline/` | [pipeline/README.md](pipeline/README.md) | Modular 5-stage pipeline (`ingest.py`, `hydrate.py`, `evaluate.py`, `persist.py`, `export.py`) orchestrating async scrapers, `<75`-word webpage hydration, locked LLM backlog evaluation + DLQ handling, Excel/SQLite persistence + hash ack, and Parquet lake export. |
 | `src/store/` | [store/README.md](store/README.md) | Canonical SQLite WAL schema & versioned migrations (`migrate.py`), identity/legacy hash aliases (`identity.py`), leased `ingest_queue` (`queue.py`), single-write-boundary mutations (`writer.py`), and lossless Excel import/projection CLIs (`import_excel.py`, `export_excel.py`). |
 | `src/analytics/` | [analytics/README.md](analytics/README.md) | Atomic Parquet lake export (`build_marts.py`) and in-memory DuckDB marts (`duck.py`, `cli.py`) for source funnels, score brackets, deadline urgency, and duplication/queue telemetry. |
@@ -18,19 +19,19 @@ Top-level source tree for ScholarshipsHunter: modular 5-stage ingestion/hydratio
 ## Top-Level Modules & Entrypoints
 
 ### `src/cli.py` — Unified CLI (`python -m src.cli`)
-Wraps every invocation in `telemetry.RunRecorder(f"cli:{command}")` and dispatches 9 subcommands:
+Wraps every invocation in `telemetry.RunRecorder(f"cli:{command}")` and dispatches 10 subcommands:
 - `ingest [--sources S] [--timeout N]`: Runs Stage 1 concurrent scraping via `src.pipeline.ingest.run_ingest`.
-- `evaluate [--limit N] [--mode backlog|portals] [--sleep S]`: Optionally harvests `portal_feeds` (`--mode portals`) and runs Stage 3 `src.pipeline.evaluate.evaluate_backlog`.
+- `evaluate [--limit N] [--mode backlog|portals] [--sleep S] [--tiered]`: Optionally harvests `portal_feeds` (`--mode portals`) and runs Stage 3 `src.pipeline.evaluate.evaluate_backlog` (passing `use_decision_gate=True` when `--tiered` is set).
 - `export [--output PATH] [--db PATH] [--lake] [--lake-dir PATH]`: Runs Stage 5 `src.pipeline.export.run_export` (Excel projection + optional Parquet lake).
 - `run-all [--sources S] [--skip-eval] [--limit N] [--lake]`: Executes `ingest` -> conditional `evaluate` (when `has_ai_backend()`) -> optional `export --lake`.
 - `clean [--auto] [--keep-expired] [--keep-red] [--keep-done] [--excel PATH]`: Runs `src.utils.clean_excel.clean_tracker` (or `src.store.writer.clean_store` when no tracker/opportunities exist).
-- `analytics ...`, `sources ...`, `desktop ...`: Forwards remaining arguments to `src.analytics.cli.main`, `src.sources.cli.main`, and `src.desktop.__main__.main`.
+- `analytics ...`, `sources ...`, `ai ...`, `desktop ...`: Forwards remaining arguments to `src.analytics.cli.main`, `src.sources.cli.main`, `src.ai.cli.main`, and `src.desktop.__main__.main`.
 - `baseline [--db PATH] [--output PATH] [--telemetry PATH] [--no-lake] [--no-excel] [--json]`: Runs non-destructive `telemetry.measure_live_baseline` (or `write_baseline_report`) and prints Markdown or JSON.
 
 ### `src/telemetry.py` — JSONL Run Telemetry & Live Baseline
 - **Telemetry Log (`data/telemetry/runs.jsonl`):** `resolve_telemetry_path()` resolves explicit path > `HUNTER_TELEMETRY_FILE` > `data/telemetry/runs.jsonl`.
 - **Collector (`RunRecorder` & Context Helpers):** Thread-safe, `contextvars`-scoped collector (`current_recorder()`) recording stage timings (`record_stage`), LLM call latency/tokens (`record_llm_call`), Excel projection I/O (`record_excel_io`), and per-source yield (`record_source_yield`), flushing one aggregate JSON line on exit.
-- **Instrumentation Points:** `src/cli.py`, `src/main.py`, `run_all.py`, `src/pipeline/*` (stage & source metrics), `src/core/matcher.py` (Ollama/Groq/Gemini call timing & token usage), `src/store/export_excel.py` (`record_excel_io`), and `src/utils/daily_runner.py` (`RunRecorder("daily")` + per-step stages).
+- **Instrumentation Points:** `src/cli.py`, `src/main.py`, `run_all.py`, `src/pipeline/*` (stage & source metrics), `src/core/matcher.py` and `src/ai/` (`decisions.py`, `extract.py` LLM call timing/tokens), `src/store/export_excel.py` (`record_excel_io`), and `src/utils/daily_runner.py` (`RunRecorder("daily")` + per-step stages).
 - **Non-Destructive Baseline (`measure_live_baseline`):** Measures SQLite counts/read latency, temporary Excel projection latency/size, temporary Parquet build + DuckDB `mart_source_funnel` latency, per-source yield, and JSONL telemetry totals; rendered via `render_baseline_markdown` / `write_baseline_report` with zero PII.
 
 ### `src/main.py` — Backward-Compatible Backlog & Portal Entrypoint

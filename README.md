@@ -26,8 +26,12 @@ Sitemap / RSS DAAD, EURAXESS)                                          Stealth B
                          (& `data/scraped_backlog.json` compatibility bridge)
                                             │
                                             ▼
-                        Rotating AI Evaluation Pool (Groq + Gemini / Ollama)
-                       (1.5s Rate Pacing + `data/dead_letter_queue.jsonl` DLQ)
+                        System-1 Decision Gate (`src/ai/decisions.py` + `config/models.yaml`)
+                        (`laya_local` -> `kev_local` -> `jev_api` -> `calibrated_heuristic`)
+                                            │
+                                            ▼
+                        Tiered AI Evaluation Pool (`fast_extractors` -> `strong_extractors`)
+                        (Groq + Gemini / Ollama, 1.5s Rate Pacing + `data/dead_letter_queue.jsonl` DLQ)
                                             │
                                             ▼
                  Canonical SQLite WAL Store (`data/processed_history.db` via `src/store/` & `src/core/store.py`)
@@ -52,7 +56,8 @@ Sitemap / RSS DAAD, EURAXESS)                                          Stealth B
 - **MastersPortal (`src/scrapers/mastersportal.py`):** Stealth Chromium directory sweep (`data/mastersportal_session/`) extracting university-funded MSc degree programs.
 - **Hussain Silat (`src/scrapers/hussainsilat.py`):** Italian public university directory parser pairing entries with Regional DSU funding metadata.
 
-### 2. Multi-Key Rotating AI Pool & Leased SQLite Queue
+### 2. System-1 Decision Gate, Multi-Key Rotating AI Pool & Leased SQLite Queue
+- **System-1 Decision Gate & Model Registry (`config/models.yaml`, `src/ai/`):** Laya/HTTP-first calibrated decision gating (`laya_local` -> optional `kev_local` -> `jev_api` -> `calibrated_heuristic` offline fallback) scores typed questions (`is_opportunity`, `field_fit`, `fully_funded`, `egypt_eligible`, `gpa_clear`, `priority_score`) before generative extraction, routing easy rejects (`1.00%`), fast-tier survivors (`38.00%`), and uncertain/high-stakes items (`61.00%`) to `fast_extractors` / `strong_extractors` (`src/ai/extract.py`, `src/ai/prompts.py`, `src/core/matcher.py` `evaluate_opportunity_tiered()`, `src/pipeline/evaluate.py` `--tiered` / `HUNTER_TIERED_AI`). Verified on the frozen 300-item stratified gold set (`data/gold/gold_v1.jsonl` + `data/gold/gold_v1.manifest.json`, `sha256: bec457f4bb45839139eec95a0b775644462fb5fd81d6b3db10150a637bff83a9`) with `0 / 117` (`0.00%`) `Green` false negatives and `35.62%` estimated cost reduction (`docs/reports/epic-c-eval-report.md`).
 - **Key Rotation & Cascade:** Cycles through comma-separated `GROQ_API_KEYS` (`openai/gpt-oss-120b` by default) on HTTP `429`/`503`/quota errors, then cascades to `GEMINI_API_KEYS` across `GEMINI_MODELS` (`gemini-2.5-flash`, `gemini-2.0-flash`, `gemini-3-flash-preview`). Local evaluation via Ollama (`USE_OLLAMA=True`, default `OLLAMA_MODEL=llama3.1`) is also supported.
 - **Leased SQLite Queue & Transient Error Preservation:** `src/store/queue.py` provides atomic, multi-process-safe leasing, heartbeats, retries, and acknowledgements over `ingest_queue` (with `src/core/queue_store.py` preserving `data/scraped_backlog.json` compatibility and PID lock `data/backlog_evaluation.lock`). Repeated validation/parse failures are recorded in `data/dead_letter_queue.jsonl`.
 - **Normalized ISO Dates & Staleness Protection:** Deadlines and scraped dates are normalized to `YYYY-MM-DD` (plus `Rolling`, `Closed`, `Unspecified`) via `src/core/dates.py`.
@@ -60,7 +65,7 @@ Sitemap / RSS DAAD, EURAXESS)                                          Stealth B
 ### 3. Canonical Store, Analytics Lake, Lifecycle & Desktop UI
 - **SQLite WAL Canonical Store (`src/store/`, `src/core/store.py`):** `src/store/schema.sql` and `src/store/migrate.py` manage 11 versioned tables in `data/processed_history.db` (`schema_migrations`, `opportunities`, `evaluations`, `ingest_queue`, `processed_hashes`, `suppressed_hashes`, `sources`, `source_observations`, `raw_documents`, `profiles`, `applications`). `src/store/identity.py` unifies URL/title alias deduplication (`[GS]`/`[GSS]`/`[HS]`/`[CS]`/`[CTS]`/`[OG]`), `src/store/import_excel.py` provides idempotent multi-sheet `.xlsx`/CSV import with `--dry-run` and `legacy_import` evaluations, and `src/store/writer.py` + `src/store/export_excel.py` project `scholarships_tracker.xlsx` strictly from SQLite (with `scholarships_tracker.xlsx.lock` and `data/pending_exports.csv` fallback when Excel is open).
 - **Parquet Lake & DuckDB Analytical Marts (`src/analytics/`):** `python -m src.analytics build` exports canonical SQLite tables to `data/lake/*.parquet`, and DuckDB SQL marts (`mart_source_funnel`, `mart_score_distribution`, `mart_deadline_calendar`, `mart_dup_rate`) query the lake directly with no Excel in the loop.
-- **Modular Pipeline, Unified CLI & Telemetry (`src/pipeline/`, `src/cli.py`, `src/telemetry.py`):** Stages are split into `src/pipeline/` (`ingest.py`, `hydrate.py`, `evaluate.py`, `persist.py`, `export.py`) behind `python -m src.cli` (`ingest`, `evaluate`, `export`, `run-all`, `clean`, `analytics`, `sources`, `baseline`, `desktop`), while `src/main.py`, `run_all.py`, and `src/utils/daily_runner.py` delegate to the modular pipeline and `RunRecorder` (`data/telemetry/runs.jsonl`, tracking per-stage ms, Groq/Gemini/Ollama call & token usage, Excel IO timings, and per-source yield).
+- **Modular Pipeline, Unified CLI & Telemetry (`src/pipeline/`, `src/cli.py`, `src/telemetry.py`):** Stages are split into `src/pipeline/` (`ingest.py`, `hydrate.py`, `evaluate.py`, `persist.py`, `export.py`) behind `python -m src.cli` (`ingest`, `evaluate`, `export`, `run-all`, `clean`, `analytics`, `sources`, `ai`, `baseline`, `desktop`), while `src/main.py`, `run_all.py`, and `src/utils/daily_runner.py` delegate to the modular pipeline and `RunRecorder` (`data/telemetry/runs.jsonl`, tracking per-stage ms, Groq/Gemini/Ollama call & token usage, Excel IO timings, and per-source yield).
 - **Suppression & Archiving (`src/utils/clean_excel.py`):** Deletes expired deadlines and low-fit (`Red`, `< 50`) rows from SQLite, moves `Done`/`Applied`/`Completed`/`Submitted` rows to `Archive_Done_Applied`, records suppressed keys in `suppressed_hashes`, and re-projects Excel via `src/store/export_excel.py`.
 - **Desktop Application (`python -m src.desktop` / `HunterApp.bat`):** pywebview desktop window (and `--serve` browser preview) for inspecting SQLite-backed opportunities, marking rows `Active`/`Applied`/`Done`, running scrapers, harvesting seed/roundup URLs, running `source_provenance` and `upstream_backfill` tasks, cleaning the tracker, checking API keys, and configuring Windows Task Scheduler daily sweeps (`RunDaily.bat`).
 
@@ -173,13 +178,21 @@ python src/utils/daily_runner.py --force
 
 Unified modular CLI (`python -m src.cli`) backed by `src/pipeline/` (`ingest.py`, `hydrate.py`, `evaluate.py`, `persist.py`, `export.py`) and `src/telemetry.py` (`data/telemetry/runs.jsonl`), while `src/main.py`, `run_all.py`, `HunterMenu.bat`, `HunterApp.bat`, and `RunDaily.bat` remain compatible:
 ```bash
-# Unified CLI (Phase 0 / Epic E)
+# Unified CLI (Phase 0 / Epic E & Epic C)
 python -m src.cli run-all
 python -m src.cli ingest --sources all
 python -m src.cli evaluate --mode backlog --limit 0
+python -m src.cli evaluate --mode backlog --limit 0 --tiered
 python -m src.cli export --lake
 python -m src.cli clean --auto
 python -m src.cli baseline --output docs/reports/phase-0-baseline-report.md
+
+# System-1 Decision Gate, Model Registry & Gold Set Evaluation (Epic C)
+python -m src.ai models
+python -m src.ai health
+python -m src.ai decide --text "Fully funded PhD fellowship in theoretical physics at CERN"
+python -m src.ai eval-gold --output docs/reports/epic-c-eval-report.md
+python -m src.cli ai eval-gold --output docs/reports/epic-c-eval-report.md
 
 # Compatibility & direct scraper invocations
 python run_all.py
@@ -255,6 +268,8 @@ Evaluated opportunities are projected to `scholarships_tracker.xlsx` with condit
 - [Roadmap & Issue Index](docs/roadmap/issues.md)
 - [Phase 0 Baseline Telemetry Report](docs/reports/phase-0-baseline-report.md)
 - [Epic B Source Provenance Report](docs/reports/epic-b-provenance-report.md)
+- [Epic C Gold-Set Evaluation Report](docs/reports/epic-c-eval-report.md)
+- [Model & Tiering Registry](config/models.yaml)
 - [Workspace Guidelines & Privacy Invariants](GEMINI.md)
 - [Source Package Overview](src/README.md)
 

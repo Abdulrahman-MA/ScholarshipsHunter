@@ -4,7 +4,7 @@
 > ([`docs/plans/2026-11-03-scholarships-hunter-master-implementation-plan.md`](../plans/2026-11-03-scholarships-hunter-master-implementation-plan.md)).
 > This file tracks the in-repo issue checklist in git (`gh` CLI is not present in the local environment to sync GitHub Issues remotely).
 
-**32 issues** · 6 milestones · labels: `area/*`, `phase/*`, `experimental`, `needs-decision` · **Offline verification:** `218` tests across 8 suites in `tests/` (including `tests/test_phase0_foundation.py`, `tests/test_epic_a_platform.py`, and `tests/test_epic_b_sources.py`) + `ruff check .` (`0` errors).
+**32 issues** · 6 milestones · labels: `area/*`, `phase/*`, `experimental`, `needs-decision` · **Offline verification:** `235` tests across `9` suites in `tests/` (including `tests/test_phase0_foundation.py`, `tests/test_epic_a_platform.py`, `tests/test_epic_b_sources.py`, and `tests/test_epic_c_ai_tiering.py`) + `ruff check .` (`0` errors).
 
 ## At a glance
 
@@ -13,7 +13,7 @@
 | Phase 0 — Foundations and measurement | [#5 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/5) | [0.1 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/7) · [0.2 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/8) · [E2 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/25) · [E3 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/26) · [#31](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/31) · [#32 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/32) |
 | Phase 1 — Data platform | [#1 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/1) | [A1 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/9) · [A2 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/10) · [A3 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/11) · [A4 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/12) · [A5 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/13) · [E1 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/24) |
 | Phase 2 — Source consolidation | [#2 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/2) | [B1 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/14) · [B2 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/15) · [B3 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/16) |
-| Phase 3 — System-1 decision tier and model tiering | [#3](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/3) | [C1](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/17) · [C2](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/18) · [C3](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/19) · [C4](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/20) |
+| Phase 3 — System-1 decision tier and model tiering | [#3 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/3) | [C1 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/17) · [C2 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/18) · [C3 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/19) · [C4 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/20) |
 | Phase 4 — Embeddings and assistants | [#4](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/4) | [D1](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/21) · [D2](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/22) · [D3](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/23) |
 | Phase 5 — Statistics and prediction (experimental) | [#6](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/6) | [F1](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/27) · [F2](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/28) · [F3](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/29) · [F4](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/30) |
 
@@ -21,17 +21,17 @@
 
 ## Phase 0 — Foundations and measurement
 
-- [x] **#5** Epic E — Performance and structure: honest runs, real locks, small modules *(complete; `0.1`, `0.2`, `E1`, `E2`, `E3`, and `#32` all landed; Phases 0, 1, and 2 complete, while Phases 3, 4, and 5 remain open under `#31`)*  
+- [x] **#5** Epic E — Performance and structure: honest runs, real locks, small modules *(complete; `0.1`, `0.2`, `E1`, `E2`, `E3`, and `#32` all landed; Phases 0, 1, 2, and 3 complete, while Phases 4 and 5 remain open under `#31`)*  
       `area/perf`, `phase/0`
 - [x] **#7** 0.1: Bootstrap reproducible environment, lint, and CI *(done: `pyproject.toml`, `uv.lock` tracked via `!uv.lock` in `.gitignore`, `[tool.ruff.lint]` passing `ruff check .` with 0 errors, `.github/workflows/ci.yml` running `uv sync --frozen --dev --python 3.12`, `ruff check .`, and `pytest -q` across the offline test suites in `tests/` including `tests/test_phase0_foundation.py`)*  
       `area/infra`, `phase/0`
 - [x] **#8** 0.2: Instrument a baseline: per-stage timings, LLM calls, tokens, Excel IO, source yield *(done: `src/telemetry.py` JSONL `RunRecorder` in `data/telemetry/runs.jsonl`, Groq/Gemini/Ollama call & token instrumentation in `src/core/matcher.py`, Excel projection IO timing in `src/store/export_excel.py`, per-source yield & stage timings, and published live baseline report at [`docs/reports/phase-0-baseline-report.md`](../reports/phase-0-baseline-report.md) measuring `967` opportunities, `3,312` evaluations, SQLite read/migration check `771.82 ms`, temp Excel projection `2295.28 ms` / `186,903` bytes, temp Parquet lake build `711.76 ms`, and DuckDB `mart_source_funnel` query `667.42 ms`)*  
       `area/perf`, `phase/0`
-- [x] **#25** E2: Split the monolith into pipeline stages with a single CLI *(done: `src/pipeline/` modules `ingest.py`, `hydrate.py`, `evaluate.py`, `persist.py`, `export.py` and unified `src/cli.py` supporting `python -m src.cli <ingest|evaluate|export|run-all|clean|analytics|sources|baseline|desktop>`, with `src/main.py`, `run_all.py`, and `src/utils/daily_runner.py` delegating to the modular pipeline & telemetry recorder while keeping `HunterMenu.bat`, `HunterApp.bat`, and `RunDaily.bat` working)*  
+- [x] **#25** E2: Split the monolith into pipeline stages with a single CLI *(done: `src/pipeline/` modules `ingest.py`, `hydrate.py`, `evaluate.py`, `persist.py`, `export.py` and unified `src/cli.py` supporting `python -m src.cli <ingest|evaluate|export|run-all|clean|analytics|sources|ai|baseline|desktop>`, with `src/main.py`, `run_all.py`, and `src/utils/daily_runner.py` delegating to the modular pipeline & telemetry recorder while keeping `HunterMenu.bat`, `HunterApp.bat`, and `RunDaily.bat` working)*  
       `area/perf`, `phase/0`
 - [x] **#26** E3: Make the run summary and exit status truthful per source *(done in `run_all.py` and `src/utils/daily_runner.py`)*  
       `area/perf`, `phase/0`
-- [ ] **#31** Roadmap: SQLite WAL → DuckDB platform, source consolidation, System-1 tiering, assistants, and prediction research *(tracking issue mirrored by this file; Phases 0, 1, and 2 complete; Phases 3, 4, and 5 remain open)*  
+- [ ] **#31** Roadmap: SQLite WAL → DuckDB platform, source consolidation, System-1 tiering, assistants, and prediction research *(tracking issue mirrored by this file; Phases 0, 1, 2, and 3 complete; Phases 4 and 5 remain open)*  
       `area/data`, `area/infra`, `phase/0`
 - [x] **#32** Desktop GUI & HTTP preview (`src/desktop/`): pywebview + token-hardened loopback UI backed by `src/store/` & `store.py` — see [desktop-api.md](../design/desktop-api.md)  
       `area/infra`, `phase/0`
@@ -66,16 +66,16 @@
 
 ## Phase 3 — System-1 decision tier and model tiering
 
-- [ ] **#3** Epic C — System-1 fast path: cheap calibrated decision models first, escalate only on doubt  
+- [x] **#3** Epic C — System-1 fast path: cheap calibrated decision models first, escalate only on doubt *(complete; verified via [`docs/reports/epic-c-eval-report.md`](../reports/epic-c-eval-report.md), `config/models.yaml`, `src/ai/`, and `tests/test_epic_c_ai_tiering.py`)*  
       `area/ai`, `phase/3`
-- [ ] **#17** C1: Freeze a ~300-item gold set with decision-tier labels and build the evaluation harness *(deferred gate: in-repo redacted vs. local-only)*  
-      `area/ai`, `area/research`, `phase/3`, `needs-decision`
-- [ ] **#18** C2: System-1 decision gate — calibrated `Laya`/`Kev` typed questions (`bool`, `choice`, `score`) decide the easy majority  
+- [x] **#17** C1: Freeze a ~300-item gold set with decision-tier labels and build the evaluation harness *(done & D5 resolved: committed redacted 300-item stratified gold set in-repo at `data/gold/gold_v1.jsonl` + `data/gold/gold_v1.manifest.json`, `sha256: bec457f4bb45839139eec95a0b775644462fb5fd81d6b3db10150a637bff83a9`, `Green`: `117`, `Yellow`: `120`, `Red`: `63` across `19` sources; harness in `src/ai/gold.py` & `python -m src.ai eval-gold`)*  
+      `area/ai`, `area/research`, `phase/3`
+- [x] **#18** C2: System-1 decision gate — calibrated `Laya`/`Kev` typed questions (`bool`, `choice`, `score`) decide the easy majority *(done in `src/ai/decisions.py` `DecisionGate`: `reject=3` / `1.00%`, `accept=114` / `38.00%` fast tier, `escalate=183` / `61.00%` strong tier; `Green` FN `0 / 117` = `0.00%` <= `2.00%` budget; `is_opportunity` `1.0000`, `field_fit` `0.9400`, `fully_funded` `0.7867`, Brier `0.3148`, `p50=0.748 ms`, `p95=1.351 ms`)*  
       `area/ai`, `phase/3`
-- [ ] **#19** C3: Generative extraction for survivors only, with confidence-based escalation and one shared prompt builder  
+- [x] **#19** C3: Generative extraction for survivors only, with confidence-based escalation and one shared prompt builder *(done: `src/ai/prompts.py` `build_evaluation_prompt`, `clean_scholarship_text`, `SCORING_RULES`, `EXTRACTION_RULES`; `src/ai/extract.py` `evaluate_tiered`; `src/core/matcher.py` `evaluate_opportunity_tiered`; `src/pipeline/evaluate.py` `--tiered` / `HUNTER_TIERED_AI`; `src/cli.py ai` / `python -m src.ai`; estimated 120B-only vs tiered cost `$0.166560` -> `$0.107233` = `35.62%` reduction)*  
       `area/ai`, `phase/3`
-- [ ] **#20** C4: Model registry (`config/models.yaml`) and per-stage routing for decision models and extractors *(deferred gate: Laya-first vs. Kev-4B)*  
-      `area/ai`, `phase/3`, `needs-decision`
+- [x] **#20** C4: Model registry (`config/models.yaml`) and per-stage routing for decision models and extractors *(done & D6 resolved: `config/models.yaml` + `src/ai/registry.py` implementing Laya/HTTP-first `laya_local` -> `kev_local` optional -> `jev_api` -> `calibrated_heuristic` offline calibrated fallback, plus `fast_extractors` / `strong_extractors` pools and `backlog_eval` / `deep_eval` / `manual_url` routing, inspected via `python -m src.ai models` & `health`)*  
+      `area/ai`, `phase/3`
 
 ## Phase 4 — Embeddings and assistants
 
