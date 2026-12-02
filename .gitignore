@@ -28,6 +28,8 @@ data/*.lock
 *.lock
 
 # Temporary Runtime Queues & Backups
+data/reports/
+data/lake/
 data/dead_letter_queue.jsonl
 data/scraped_backlog.json
 data/pending_exports.csv
