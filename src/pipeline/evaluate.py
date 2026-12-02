@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import inspect
 import json
 import os
 import time
@@ -37,6 +38,19 @@ def has_ai_backend(cfg: Any = None, matcher_mod: Any = None) -> bool:
     )
 
 
+def _invoke_tiered_eval(fn: Callable[..., Any], text: str, stage: str) -> Any:
+    """Invoke a tiered evaluator, passing stage when supported by its signature."""
+    try:
+        sig = inspect.signature(fn)
+        params = sig.parameters
+        accepts_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if "stage" in params or accepts_kwargs:
+            return fn(text, stage=stage)
+    except (TypeError, ValueError):
+        pass
+    return fn(text)
+
+
 def evaluate_backlog(
     limit: int = 0,
     sleep_s: float = 2.0,
@@ -48,6 +62,9 @@ def evaluate_backlog(
     qs_mod: Any = None,
     exp_mod: Any = None,
     recorder: telemetry.RunRecorder | None = None,
+    use_decision_gate: bool | None = None,
+    stage: str = "backlog_eval",
+    tiered_eval_fn: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     """Evaluate queued backlog messages safely under PID lock and flush batches to persistence."""
     active_cfg = cfg or config
@@ -55,6 +72,15 @@ def evaluate_backlog(
     active_exp = exp_mod or exporter
     active_eval = evaluate_fn or matcher.evaluate_opportunity
     active_sleep = sleep_fn or time.sleep
+
+    if use_decision_gate is not None:
+        tiered_enabled = bool(use_decision_gate)
+    else:
+        tiered_enabled = (tiered_eval_fn is not None) or (
+            os.getenv("HUNTER_TIERED_AI", "").strip().lower() in ("1", "true", "yes")
+        )
+    use_tiered = tiered_enabled and (evaluate_fn is None or tiered_eval_fn is not None)
+    active_tiered_eval = tiered_eval_fn or matcher.evaluate_opportunity_tiered
 
     os.makedirs(active_cfg.DATA_DIR, exist_ok=True)
     active_qs.init_db()
@@ -66,6 +92,7 @@ def evaluate_backlog(
     flushed_count = 0
     dlq_count = 0
     skipped_count = 0
+    rejected_system1_count = 0
     items_in = 0
     transient_stop = False
     had_fatal_error = False
@@ -92,6 +119,7 @@ def evaluate_backlog(
                     "flushed": 0,
                     "dlq": 0,
                     "skipped": 0,
+                    "rejected_system1": 0,
                     "transient_stop": False,
                 }
 
@@ -141,7 +169,26 @@ def evaluate_backlog(
 
                     print(f"Evaluating item {idx + 1}/{len(queue)}...")
                     eval_attempts += 1
-                    opp, error_msg = active_eval(eval_text)
+                    if use_tiered:
+                        outcome = _invoke_tiered_eval(active_tiered_eval, eval_text, stage)
+                        if isinstance(outcome, tuple) and len(outcome) >= 2:
+                            opp, error_msg = outcome[0], outcome[1]
+                        else:
+                            route = str(getattr(outcome, "route", "") or "").lower()
+                            if route == "reject":
+                                print(
+                                    f"  [{idx + 1}/{len(queue)}] System-1 rejected (no LLM call). "
+                                    "Suppressing and skipping."
+                                )
+                                if msg_keys:
+                                    active_qs.mark_suppressed(msg_keys, reason="system1_reject")
+                                    active_qs.remove_from_backlog(msg_keys)
+                                rejected_system1_count += 1
+                                continue
+                            opp = getattr(outcome, "extraction", None)
+                            error_msg = getattr(outcome, "error", None)
+                    else:
+                        opp, error_msg = active_eval(eval_text)
 
                     if opp:
                         persist.enrich_application_link(opp, hydrated_msg)
@@ -254,6 +301,7 @@ def evaluate_backlog(
             "flushed": 0,
             "dlq": 0,
             "skipped": 0,
+            "rejected_system1": 0,
             "transient_stop": False,
         }
 
@@ -276,5 +324,6 @@ def evaluate_backlog(
         "flushed": flushed_count,
         "dlq": dlq_count,
         "skipped": skipped_count,
+        "rejected_system1": rejected_system1_count,
         "transient_stop": transient_stop,
     }

@@ -4,7 +4,7 @@ import json
 import os
 import re
 import time
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 from google import genai
 from pydantic import BaseModel, Field, model_validator
@@ -84,76 +84,85 @@ def get_gemini_keys() -> List[str]:
     return [single.strip()] if single and single.strip() else []
 
 
+def _get_prompts_module():
+    """Lazily import prompts module to avoid src.ai.__init__ <-> matcher circular import."""
+    if __package__ and __package__.startswith("src."):
+        from ..ai import prompts as _prompts
+        return _prompts
+    try:
+        from src.ai import prompts as _prompts
+        return _prompts
+    except ImportError:
+        from ai import prompts as _prompts
+        return _prompts
+
+
 def clean_scholarship_text(text: str, max_chars: int = 10000) -> str:
-    if not text:
-        return ""
+    return _get_prompts_module().clean_scholarship_text(text, max_chars=max_chars)
 
-    cleaned = text
-    garbage_patterns = [
-        r"Share this:.*?(?:\n|$)",
-        r"Share on (Facebook|Twitter|WhatsApp|LinkedIn|Pinterest).*?(?:\n|$)",
-        r"Leave a Reply[\s\S]*?(?=\[Official & External Links\]:|$)",
-        r"Your email address will not be published\.",
-        r"Cookie Policy.*?Privacy Policy",
-        r"We use cookies to ensure you get the best experience.*?(?:Accept|Got it|Decline)",
-        r"Follow us on (Facebook|Twitter|Instagram|Telegram|YouTube).*?(?:\n|$)",
-        r"Related Posts[\s\S]*?(?=\[Official & External Links\]:|$)",
-    ]
-    for pattern in garbage_patterns:
-        cleaned = re.sub(pattern, "", cleaned, flags=re.IGNORECASE)
 
-    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+def build_evaluation_prompt(
+    message_text: str,
+    include_schema: bool = True,
+    *,
+    tier: str = "strong",
+    decision_hint: dict[str, Any] | None = None,
+) -> str:
+    schema = OpportunityExtraction.model_json_schema() if include_schema else None
+    profile_text = getattr(config, "APPLICANT_PROFILE", None)
+    return _get_prompts_module().build_evaluation_prompt(
+        message_text,
+        include_schema=include_schema,
+        schema=schema,
+        profile_text=profile_text,
+        tier=tier,
+        decision_hint=decision_hint,
+    )
 
-    marker = "[Official & External Links]:"
-    if len(cleaned) > max_chars:
-        if marker in cleaned:
-            idx = cleaned.rfind(marker)
-            body_part = cleaned[:idx].rstrip()
-            links_part = cleaned[idx:].strip()
-            reserve = len(links_part) + 40
-            if reserve < max_chars:
-                budget = max_chars - reserve
-                cleaned = (
-                    body_part[:budget].rstrip()
-                    + "\n... [End of scholarship details]\n\n"
-                    + links_part
-                )
-            else:
-                cleaned = cleaned[:max_chars] + "\n... [End of scholarship details]"
+
+def _resolve_default_groq_model() -> str:
+    configured = getattr(config, "GROQ_MODEL", None)
+    if configured:
+        return str(configured)
+    try:
+        if __package__ and __package__.startswith("src."):
+            from ..ai import registry as _registry
         else:
-            cleaned = cleaned[:max_chars] + "\n... [End of scholarship details]"
+            try:
+                from src.ai import registry as _registry
+            except ImportError:
+                from ai import registry as _registry
+        for spec in _registry.select_extractors("strong_extractors"):
+            if getattr(spec, "provider", "").lower() == "groq":
+                models = spec.candidate_models()
+                if models:
+                    return models[0]
+    except Exception:
+        pass
+    return "openai/gpt-oss-120b"
 
-    return cleaned
 
+def evaluate_opportunity_tiered(
+    message_text: str,
+    stage: str = "backlog_eval",
+    allow_ollama: bool = True,
+    **kwargs: Any,
+):
+    """Evaluate an opportunity via System-1 gate and fast/strong tiered extraction."""
+    if __package__ and __package__.startswith("src."):
+        from ..ai import extract as _extract
+    else:
+        try:
+            from src.ai import extract as _extract
+        except ImportError:
+            from ai import extract as _extract
 
-def build_evaluation_prompt(message_text: str, include_schema: bool = True) -> str:
-    schema_section = ""
-    if include_schema:
-        schema_json = json.dumps(OpportunityExtraction.model_json_schema(), indent=2)
-        schema_section = f"\nOutput MUST be valid JSON exactly matching this schema:\n{schema_json}\n"
-
-    return f"""
-You are an expert AI scholarship and opportunity matcher.
-Analyze the scholarship or academic opportunity below, extract its metadata, and evaluate it against the Applicant Profile.
-
-Applicant Profile:
-{config.APPLICANT_PROFILE}
-
-Scoring Rules for match_score (0-100):
-* +40 pts: Field matches Theoretical, HEP, Astro, Plasma, or Computational Physics.
-* +30 pts: 100% Fully Funded (Stipend + Tuition + Airfare).
-* +15 pts: GPA requirement is <= 3.1 or not strictly screened.
-* +15 pts: Open to Egyptian / non-EU nationals.
-* Direct-Entry PhDs: US, Canadian, and Japanese (e.g., OIST) direct-entry PhDs open to B.Sc. graduates ARE eligible (do NOT set score to 0 unless a completed Master's degree is strictly required).
-* Disqualifiers (Score set to 0): Strictly self-funded, ineligible nationality, requires a completed Master's degree when applicant only holds a B.Sc. (except direct-entry B.Sc.-to-PhD programs), or unrelated field (e.g., accounting, civil engineering, medicine, nursing).
-
-Extraction Rules:
-* deadline MUST be formatted as YYYY-MM-DD if a specific date is stated or inferable, "Rolling" if rolling/ongoing/open all year, "Closed" if closed/expired, or "Unspecified" otherwise.
-* application_link MUST prefer the official university/program portal URL over aggregator blog URLs when both appear (inspect [Official & External Links] if present).
-{schema_section}
-Message to Analyze:
-{message_text}
-""".strip()
+    return _extract.evaluate_tiered(
+        message_text,
+        stage=stage,
+        allow_ollama=allow_ollama,
+        **kwargs,
+    )
 
 
 def _strip_json_fences(raw: str | None) -> str:
@@ -349,7 +358,10 @@ def evaluate_with_ollama(
 
 
 def evaluate_with_groq(
-    message_text: str, api_key: str, max_retries: int = 2
+    message_text: str,
+    api_key: str,
+    max_retries: int = 2,
+    model_name: str | None = None,
 ) -> Tuple[Optional[OpportunityExtraction], Optional[str]]:
     try:
         client = Groq(api_key=api_key)
@@ -357,7 +369,7 @@ def evaluate_with_groq(
         return None, f"Groq client init failed: {e}"
 
     prompt = build_evaluation_prompt(message_text, include_schema=True)
-    model_name = getattr(config, "GROQ_MODEL", "openai/gpt-oss-120b")
+    resolved_model = (model_name or "").strip() or _resolve_default_groq_model()
 
     last_error = ""
     for _ in range(max_retries):
@@ -367,7 +379,7 @@ def evaluate_with_groq(
         total_tokens = 0
         try:
             completion = client.chat.completions.create(
-                model=model_name,
+                model=resolved_model,
                 messages=[{"role": "user", "content": prompt}],
                 response_format={"type": "json_object"},
             )
@@ -385,7 +397,7 @@ def evaluate_with_groq(
             extracted = OpportunityExtraction.model_validate_json(content)
             telemetry.record_llm_call(
                 provider="groq",
-                model=model_name,
+                model=resolved_model,
                 duration_ms=(time.perf_counter() - t0) * 1000.0,
                 ok=True,
                 prompt_tokens=prompt_tokens,
@@ -397,7 +409,7 @@ def evaluate_with_groq(
             last_error = str(e)
             telemetry.record_llm_call(
                 provider="groq",
-                model=model_name,
+                model=resolved_model,
                 duration_ms=(time.perf_counter() - t0) * 1000.0,
                 ok=False,
                 prompt_tokens=prompt_tokens,
@@ -413,7 +425,10 @@ def evaluate_with_groq(
 
 
 def evaluate_with_gemini(
-    message_text: str, api_key: str, max_retries: int = 2
+    message_text: str,
+    api_key: str,
+    max_retries: int = 2,
+    candidate_models: list[str] | None = None,
 ) -> Tuple[Optional[OpportunityExtraction], Optional[str]]:
     import warnings
 
@@ -426,8 +441,10 @@ def evaluate_with_gemini(
 
     prompt = build_evaluation_prompt(message_text, include_schema=False)
 
-    candidate_models = list(
-        getattr(
+    models_to_try = list(
+        candidate_models
+        if candidate_models is not None
+        else getattr(
             config,
             "GEMINI_MODELS",
             [
@@ -439,7 +456,7 @@ def evaluate_with_gemini(
     )
     last_error = ""
 
-    for model_name in candidate_models:
+    for model_name in models_to_try:
         for attempt in range(max_retries):
             t0 = time.perf_counter()
             prompt_tokens = 0

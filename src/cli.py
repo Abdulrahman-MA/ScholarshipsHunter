@@ -49,11 +49,15 @@ def _cmd_evaluate(args: argparse.Namespace, recorder: telemetry.RunRecorder) -> 
             print(f"[!] Portal harvest failed with exit code {harvest_res['exit_code']}")
             return int(harvest_res["exit_code"])
 
-    eval_res = evaluate.evaluate_backlog(
-        limit=args.limit,
-        sleep_s=args.sleep,
-        recorder=recorder,
-    )
+    eval_kwargs: dict[str, object] = {
+        "limit": args.limit,
+        "sleep_s": args.sleep,
+        "recorder": recorder,
+    }
+    if getattr(args, "tiered", False):
+        eval_kwargs["use_decision_gate"] = True
+
+    eval_res = evaluate.evaluate_backlog(**eval_kwargs)
     return int(eval_res["exit_code"])
 
 
@@ -189,6 +193,12 @@ def _cmd_sources(args: argparse.Namespace, _recorder: telemetry.RunRecorder) -> 
     return int(sources_cli.main(list(args.argv)))
 
 
+def _cmd_ai(args: argparse.Namespace, _recorder: telemetry.RunRecorder) -> int:
+    from src.ai import cli as ai_cli
+
+    return int(ai_cli.main(list(args.argv)))
+
+
 def _cmd_baseline(args: argparse.Namespace, _recorder: telemetry.RunRecorder) -> int:
     if args.output:
         summary = telemetry.write_baseline_report(
@@ -260,6 +270,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=2.0,
         help="Seconds to sleep between evaluated items (default: 2.0).",
     )
+    p_eval.add_argument(
+        "--tiered",
+        action="store_true",
+        help="Enable System-1 decision gate and fast/strong tiered extraction.",
+    )
     p_eval.set_defaults(func=_cmd_evaluate)
 
     p_export = sub.add_parser("export", help="Run Stage 5 Excel projection and optional Parquet lake build.")
@@ -317,6 +332,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_sources.add_argument("argv", nargs=argparse.REMAINDER)
     p_sources.set_defaults(func=_cmd_sources)
 
+    p_ai = sub.add_parser(
+        "ai",
+        add_help=False,
+        help="Forward subcommands to System-1 decision, registry & gold-eval CLI (src.ai.cli).",
+    )
+    p_ai.add_argument("argv", nargs=argparse.REMAINDER)
+    p_ai.set_defaults(func=_cmd_ai)
+
     p_baseline = sub.add_parser("baseline", help="Measure live baseline metrics and write/print report.")
     p_baseline.add_argument("--db", default=None, help="Path to SQLite database.")
     p_baseline.add_argument("--output", default=None, help="Write Markdown baseline report to path.")
@@ -337,7 +360,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-_FORWARDED_SUBCOMMANDS = ("analytics", "sources", "desktop")
+_FORWARDED_SUBCOMMANDS = ("analytics", "sources", "ai", "desktop")
 
 
 def _dispatch_forwarded(command: str, rest: list[str]) -> int:
@@ -349,6 +372,10 @@ def _dispatch_forwarded(command: str, rest: list[str]) -> int:
         from src.sources import cli as sources_cli
 
         return int(sources_cli.main(rest))
+    if command == "ai":
+        from src.ai import cli as ai_cli
+
+        return int(ai_cli.main(rest))
     if command == "desktop":
         from src.desktop import __main__ as desktop_main
 
