@@ -13,32 +13,37 @@ Scholarships Hunter crawls, extracts, deduplicates, and evaluates academic oppor
                                             │
  ┌──────────────┬────────────────┬──────────┴──────────┬────────────────┬──────────────┐
  ▼              ▼                ▼                     ▼                ▼              ▼
-Portal Feeds  OpportunityGenie  CatchThatScholarship  GradSchoolShopper ProFellow /    Hussain Silat
-(7 Portals +  (JSON Catalog     (DATA_URL JSON /      (AIP Directory    WeMakeScholars /(Italy Public
-Seed Links)   + /s/<uuid>)      Inline JS Fallback)   CSV)              MastersPortal  Universities
-WP REST /                                                               (HTTP +        + DSU)
-Sitemap / RSS                                                           Stealth Browser)
+Portal Feeds  Upstream Direct  OpportunityGenie /    GradSchoolShopper ProFellow /    Hussain Silat
+(7 Portals +  Feeds (5:        CatchThatScholarship  (AIP Directory    WeMakeScholars /(Italy Public
+Seed Links)   INSPIRE-HEP,     (JSON Catalogs +      CSV)              MastersPortal  Universities
+WP REST /     CERN, ICTP,      Inline JS Fallback)                     (HTTP +        + DSU)
+Sitemap / RSS DAAD, EURAXESS)                                          Stealth Browser)
  └──────────────┴────────────────┴──────────┬──────────┴────────────────┴──────────────┘
                                             │
                                             ▼
                         Happy-Eyeballs HTTP Client + Stealth Browser Contexts
-                       + Atomic Queue Store (`data/scraped_backlog.json`) & File Locks
+                       + Leased SQLite `ingest_queue` (`src/store/queue.py`)
+                         (& `data/scraped_backlog.json` compatibility bridge)
                                             │
                                             ▼
                         Rotating AI Evaluation Pool (Groq + Gemini / Ollama)
                        (1.5s Rate Pacing + `data/dead_letter_queue.jsonl` DLQ)
                                             │
                                             ▼
-                    Canonical SQLite WAL Store (`data/processed_history.db` via `src/core/store.py`)
-                    (opportunities, evaluations, ingest_queue, processed_hashes, suppressed_hashes)
+                 Canonical SQLite WAL Store (`data/processed_history.db` via `src/store/` & `src/core/store.py`)
+                 (11 tables: opportunities, evaluations, ingest_queue, sources, source_observations,
+                  raw_documents, profiles, applications, processed_hashes, suppressed_hashes, schema_migrations)
                                             │
-                                            ▼
-                     Synchronized Excel Projection (`scholarships_tracker.xlsx`)
-                        (15-Column Schema + `Archive_Done_Applied` Worksheet)
+                       ┌────────────────────┴────────────────────┐
+                       ▼                                         ▼
+     Pure Excel Projection (`src/store/export_excel.py`)   Parquet Lake & DuckDB Marts (`src/analytics/`)
+     (`scholarships_tracker.xlsx` + `Archive_Done_Applied`) (`data/lake/` + `mart_*` SQL marts)
 ```
 
-### 1. Multi-Source Crawlers & Seed Harvesters
-- **Upstream Portal Feeds (`src/scrapers/portal_feeds.py`):** Multi-adapter harvester covering **FullyScholarships**, **GlobalGleaning**, **BrightScholarship**, **ScholarshipsCorner** (also exposed via `src/scrapers/scholarshipscorner.py`), **OpportunitiesCorners** (WP REST API + RSS fallback), **Premium-Essay-Writers**, and **EuroMag** (XML Sitemap + section discovery), plus recursive seed/roundup listicle fan-out and shortener (`tinyurl.com`, `bit.ly`, etc.) unrolling.
+### 1. Multi-Source Crawlers, Provenance Registry & Upstream Backfill
+- **Source Registry & Provenance (`src/sources/`, `data/portal_sources.json`):** Centralizes portal and upstream feed metadata (`origin_type`, `is_aggregator_host`, `overlap_rate`, `duplicate_of`, `unique_qualified_yield`, `median_lag_days`), drives `_is_aggregator_url()` dynamically via `portal_sources.get_aggregator_hosts()`, measures cross-source overlap (`src/sources/provenance.py`), and enforces automated pruning (`python -m src.sources prune --apply`) once telemetry crosses redundancy thresholds.
+- **Upstream Portal Feeds (`src/scrapers/portal_feeds.py`):** Multi-adapter harvester covering **FullyScholarships**, **GlobalGleaning**, **BrightScholarship**, **ScholarshipsCorner** (also exposed via `src/scrapers/scholarshipscorner.py`), **OpportunitiesCorners** (WP REST API + RSS fallback), **Premium-Essay-Writers**, and **EuroMag** (XML Sitemap + section discovery), plus recursive seed/roundup listicle fan-out (`data/seed_links.txt`) and shortener (`tinyurl.com`, `bit.ly`, etc.) unrolling.
+- **Upstream Direct Backfill (`src/sources/backfill.py`):** Direct-source adapters for **INSPIRE-HEP Jobs** (`inspirehep`), **CERN Careers** (`cern_careers`), **ICTP** (`ictp`), **DAAD** (`daad`), and **EURAXESS Physics & Research Jobs** (`euraxess`), recording `source_observations` and enqueueing new candidates directly into `ingest_queue`.
 - **OpportunityGenie (`src/scrapers/opportunitygenie.py`):** JSON catalog ingestion with `/s/<uuid>` share-link resolution and official application link extraction.
 - **Catch That Scholarship (`src/scrapers/catchthatscholarship.py`):** `DATA_URL` JSON catalog extraction (with legacy inline `scholarshipDatabase` JS fallback) and deterministic profile scoring.
 - **GradSchoolShopper (`src/scrapers/gradschoolshopper.py`):** AIP (American Institute of Physics) graduate program CSV ingestion filtered for theoretical, particle, cosmology, computational, plasma, and quantum tracks.
@@ -47,15 +52,16 @@ Sitemap / RSS                                                           Stealth 
 - **MastersPortal (`src/scrapers/mastersportal.py`):** Stealth Chromium directory sweep (`data/mastersportal_session/`) extracting university-funded MSc degree programs.
 - **Hussain Silat (`src/scrapers/hussainsilat.py`):** Italian public university directory parser pairing entries with Regional DSU funding metadata.
 
-### 2. Multi-Key Rotating AI Pool & Safe Queueing
+### 2. Multi-Key Rotating AI Pool & Leased SQLite Queue
 - **Key Rotation & Cascade:** Cycles through comma-separated `GROQ_API_KEYS` (`openai/gpt-oss-120b` by default) on HTTP `429`/`503`/quota errors, then cascades to `GEMINI_API_KEYS` across `GEMINI_MODELS` (`gemini-2.5-flash`, `gemini-2.0-flash`, `gemini-3-flash-preview`). Local evaluation via Ollama (`USE_OLLAMA=True`, default `OLLAMA_MODEL=llama3.1`) is also supported.
-- **Transient Error Preservation:** When API keys are missing or exhausted, items remain in `data/scraped_backlog.json` under file-locked atomic I/O (`src/core/queue_store.py`) and PID lock (`data/backlog_evaluation.lock`). Repeated validation/parse failures are recorded in `data/dead_letter_queue.jsonl`.
+- **Leased SQLite Queue & Transient Error Preservation:** `src/store/queue.py` provides atomic, multi-process-safe leasing, heartbeats, retries, and acknowledgements over `ingest_queue` (with `src/core/queue_store.py` preserving `data/scraped_backlog.json` compatibility and PID lock `data/backlog_evaluation.lock`). Repeated validation/parse failures are recorded in `data/dead_letter_queue.jsonl`.
 - **Normalized ISO Dates & Staleness Protection:** Deadlines and scraped dates are normalized to `YYYY-MM-DD` (plus `Rolling`, `Closed`, `Unspecified`) via `src/core/dates.py`.
 
-### 3. Canonical Store, Lifecycle & Desktop UI
-- **SQLite WAL Canonical Store (`src/core/store.py`):** `data/processed_history.db` stores `opportunities`, `evaluations`, `ingest_queue`, `processed_hashes`, and `suppressed_hashes`. `scholarships_tracker.xlsx` acts as a synchronized Excel projection protected by `scholarships_tracker.xlsx.lock` (with `data/pending_exports.csv` fallback when Excel is locked by another program).
-- **Suppression & Archiving (`src/utils/clean_excel.py`):** Deletes expired deadlines and low-fit (`Red`, `< 50`) rows from active rows, moves `Done`/`Applied`/`Completed`/`Submitted` rows to the `Archive_Done_Applied` worksheet, and records suppressed keys in `suppressed_hashes` so removed entries are not re-ingested.
-- **Desktop Application (`python -m src.desktop` / `HunterApp.bat`):** pywebview desktop window (and `--serve` browser preview) for inspecting opportunities, marking rows `Active`/`Applied`/`Done`, running sources, harvesting seed/roundup URLs, cleaning the tracker, checking API keys, and configuring Windows Task Scheduler daily sweeps (`RunDaily.bat`).
+### 3. Canonical Store, Analytics Lake, Lifecycle & Desktop UI
+- **SQLite WAL Canonical Store (`src/store/`, `src/core/store.py`):** `src/store/schema.sql` and `src/store/migrate.py` manage 11 versioned tables in `data/processed_history.db` (`schema_migrations`, `opportunities`, `evaluations`, `ingest_queue`, `processed_hashes`, `suppressed_hashes`, `sources`, `source_observations`, `raw_documents`, `profiles`, `applications`). `src/store/identity.py` unifies URL/title alias deduplication (`[GS]`/`[GSS]`/`[HS]`/`[CS]`/`[CTS]`/`[OG]`), `src/store/import_excel.py` provides idempotent multi-sheet `.xlsx`/CSV import with `--dry-run` and `legacy_import` evaluations, and `src/store/writer.py` + `src/store/export_excel.py` project `scholarships_tracker.xlsx` strictly from SQLite (with `scholarships_tracker.xlsx.lock` and `data/pending_exports.csv` fallback when Excel is open).
+- **Parquet Lake & DuckDB Analytical Marts (`src/analytics/`):** `python -m src.analytics build` exports canonical SQLite tables to `data/lake/*.parquet`, and DuckDB SQL marts (`mart_source_funnel`, `mart_score_distribution`, `mart_deadline_calendar`, `mart_dup_rate`) query the lake directly with no Excel in the loop.
+- **Suppression & Archiving (`src/utils/clean_excel.py`):** Deletes expired deadlines and low-fit (`Red`, `< 50`) rows from SQLite, moves `Done`/`Applied`/`Completed`/`Submitted` rows to `Archive_Done_Applied`, records suppressed keys in `suppressed_hashes`, and re-projects Excel via `src/store/export_excel.py`.
+- **Desktop Application (`python -m src.desktop` / `HunterApp.bat`):** pywebview desktop window (and `--serve` browser preview) for inspecting SQLite-backed opportunities, marking rows `Active`/`Applied`/`Done`, running scrapers, harvesting seed/roundup URLs, running `source_provenance` and `upstream_backfill` tasks, cleaning the tracker, checking API keys, and configuring Windows Task Scheduler daily sweeps (`RunDaily.bat`).
 
 ---
 
@@ -169,6 +175,23 @@ python src/scrapers/portal_feeds.py --seed-url https://brightscholarship.com/top
 python src/scrapers/opportunitygenie.py
 python src/utils/clean_excel.py --auto
 python src/main.py --mode backlog
+
+# Canonical SQLite Store & Excel Projection (Epic A)
+python -m src.store.import_excel --input scholarships_tracker.xlsx --dry-run
+python -m src.store.export_excel --output scholarships_tracker.xlsx
+
+# Parquet Lake & DuckDB Analytical Marts (Epic A)
+python -m src.analytics build
+python -m src.analytics funnel
+python -m src.analytics scores
+python -m src.analytics deadlines
+python -m src.analytics dups
+
+# Source Provenance, Pruning Policy & Upstream Direct Backfill (Epic B)
+python -m src.sources list
+python -m src.sources provenance --output docs/reports/epic-b-provenance-report.md
+python -m src.sources prune
+python -m src.sources backfill --source all --limit 25 --enqueue
 ```
 
 ---
@@ -211,6 +234,7 @@ Evaluated opportunities are projected to `scholarships_tracker.xlsx` with condit
 - [Desktop API Contract](docs/design/desktop-api.md)
 - [Master Implementation Plan](docs/plans/2026-11-03-scholarships-hunter-master-implementation-plan.md)
 - [Roadmap & Issue Index](docs/roadmap/issues.md)
+- [Epic B Source Provenance Report](docs/reports/epic-b-provenance-report.md)
 - [Workspace Guidelines & Privacy Invariants](GEMINI.md)
 - [Source Package Overview](src/README.md)
 

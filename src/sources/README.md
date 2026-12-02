@@ -1,0 +1,26 @@
+# `src/sources` — Source Registry, Provenance Audits, Pruning & Upstream Backfill
+
+## Purpose
+Manages the unified scholarship source registry, cross-source provenance and overlap audits (Epic B1), automated aggregator pruning policy (Epic B2), and direct upstream API/HTML backfill adapters & CLI (Epic B3).
+
+## File Inventory & Public Contracts
+
+| File | Public APIs / Entrypoints | Inputs / Outputs | Side Effects |
+| --- | --- | --- | --- |
+| `__init__.py` | Re-exports `DEFAULT_PORTALS`, `DEFAULT_SEED_LINKS`, `DIRECT_SCRAPER_SOURCES`, `LEGACY_AGGREGATOR_ALIASES`, `apply_pruning_policy`, `get_aggregator_hosts`, `load_all_sources`, `load_enabled_portals`, `load_portals`, `load_seed_links`, `normalize_source_key`, `save_portals` | Package facade for registry configuration and pruning helpers. | None on import. |
+| `__main__.py` | Module entrypoint (`python -m src.sources`) | Forwards CLI execution to `cli.main()`. | Same as `cli.py`. |
+| `registry.py` | `DIRECT_SCRAPER_SOURCES` (7 standalone scrapers), `LEGACY_AGGREGATOR_ALIASES`, `DEFAULT_PORTALS` (5 `wp_rest`, 2 `sitemap_xml`, 5 B3 direct sources), `DEFAULT_SEED_LINKS`<br>`load_portals(path=None, include_disabled=True) -> dict`<br>`load_enabled_portals(path=None, origin_types=None) -> dict`<br>`save_portals(portals, path=None) -> str`<br>`load_all_sources(path=None) -> dict`<br>`load_seed_links(path=None) -> list[str]`<br>`get_aggregator_hosts(path=None) -> tuple[str, ...]`<br>`normalize_source_key(raw_source_name, portals=None) -> str`<br>`apply_pruning_policy(portals, provenance_rows, *, max_overlap=0.70, max_unique_qualified=0, min_items=5, apply=False, path=None) -> dict` | Merges optional `data/portal_sources.json` and `data/seed_links.txt` with built-in defaults; normalizes legacy/WhatsApp/URL source names; computes `candidate_disable` and optionally disables redundant aggregators. | Reads `data/portal_sources.json` & `data/seed_links.txt`; `save_portals` / `apply_pruning_policy(..., apply=True)` atomically write `portal_sources.json` via temp file + `os.replace`. |
+| `provenance.py` | `PRUNE_MIN_ITEMS = 5`, `PRUNE_MAX_OVERLAP = 0.70`, `PRUNE_MAX_UNIQUE_QUALIFIED = 0`<br>`measure_source_provenance(db_path=None, json_path=None, seed_path=None) -> dict` (alias `measure_provenance`)<br>`render_provenance_markdown(report) -> str`<br>`write_provenance_report(output_path, db_path=None, json_path=None, seed_path=None) -> dict` | Reads `opportunities` and `source_observations` in read-only SQLite mode; matches cross-source duplicates by `canonical_key`, URL/host, and title; computes `overlap_rate`, `unique_qualified_yield` (`match_score >= 70`), `duplicate_of`, `median_lag_days`, and `recommendation`. | Read-only SQLite queries (`?mode=ro`, `PRAGMA query_only=ON`); `write_provenance_report` atomically writes aggregate-only Markdown reports. |
+| `backfill.py` | `UPSTREAM_MODES` (`inspirehep_json`, `smartrecruiters_json`, `direct_html_index`)<br>`parse_inspirehep_records`, `parse_smartrecruiters_records`, `parse_direct_html_index`<br>`fetch_inspirehep`, `fetch_smartrecruiters`, `fetch_direct_html_index`, `fetch_upstream_source`<br>`run_backfill(source_keys=None, db_path=None, json_path=None, limit=25, enqueue=False, dry_run=False, fetch_fn=None) -> dict`<br>`compute_coverage_diff(before_report, after_report) -> dict` | Fetches open opportunities from `inspirehep` (`inspirehep_json`), `cern_careers` (`smartrecruiters_json`), and `ictp` / `daad` / `euraxess` (`direct_html_index`); filters expired deadlines and processed/suppressed keys. | Performs outbound HTTP fetches; unless `dry_run=True`, syncs `sources`, records `source_observations`, and optionally enqueues into `ingest_queue` (`enqueue=True`). |
+| `cli.py` | `build_parser()`, `main(argv=None) -> int`<br>CLI: `python -m src.sources <provenance\|prune\|backfill\|list> ...` | Subcommands:<br>`provenance [--db] [--portals] [--seeds] [--output] [--json]`<br>`prune [--db] [--portals] [--max-overlap 0.70] [--max-unique 0] [--min-items 5] [--apply] [--json]`<br>`backfill [--source KEY]... [--db] [--portals] [--limit 25] [--enqueue] [--dry-run] [--json]`<br>`list [--portals] [--enabled-only] [--json]` | Executes B1/B2/B3 workflows; `backfill` returns `1` if errors occur with `fetched_total == 0`. |
+
+## Key Invariants
+1. **Conservative Aggregator Pruning Policy:** An `aggregator_portal` becomes `candidate_disable` only when `total_items >= 5`, `overlap_rate >= 0.70`, and `unique_qualified_yield <= 0` (`match_score >= 70`); `prune` defaults to dry-run and modifies `portal_sources.json` only with `--apply`.
+2. **PII-Free Read-Only Provenance Audits:** `measure_source_provenance` inspects SQLite via `?mode=ro` and `PRAGMA query_only=ON`, and `render_provenance_markdown` emits aggregate source/seed statistics only.
+3. **Legacy Channel Separation:** `normalize_source_key` routes historical WhatsApp channels to `legacy_whatsapp_*` keys so retired feeds never collide with active portal keys.
+4. **Deduplicated & Dry-Run-Safe Direct Backfill:** `fetch_upstream_source` drops expired deadlines and `queue_store.is_processed_or_suppressed` matches; `run_backfill(..., dry_run=True)` performs zero database or queue writes.
+
+## Verification Command
+```powershell
+.venv\Scripts\python.exe -m pytest -v
+```

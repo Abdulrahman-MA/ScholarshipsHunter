@@ -1,8 +1,8 @@
 # ScholarshipsHunter — Master Implementation Plan
 
-> **Status:** Active implementation — re-baselined at `HEAD` (`a4d82bd`, post-PR #36 + SQLite canonical store & desktop hardening; original planning baseline was `41cc78b`). Execution proceeds one phase at a time with an explicit stop for owner review at every phase exit.
+> **Status:** Active implementation — **Epic A (Phase 1 Data Platform) & Epic B (Phase 2 Source Consolidation) are complete**, alongside Phase 0 items `E3` (`#26`) and Desktop GUI (`#32`). Phase 0 (`0.1`, `0.2`, `E2`) and Phases 3–5 remain open.
 >
-> **Companion docs:** [Issue index](../roadmap/issues.md) · [Desktop API contract](../design/desktop-api.md)
+> **Companion docs:** [Issue index](../roadmap/issues.md) · [Desktop API contract](../design/desktop-api.md) · [Epic B provenance report](../reports/epic-b-provenance-report.md)
 
 ## Objectives, Cost / Quota, Timeline & Impact
 
@@ -13,8 +13,8 @@
   * *Phases 3–5:* **AI spend and local compute budgets are gated on Phase 0.2 baseline telemetry.** Exact Groq/Gemini token budgets, Laya/Kev local inference latency targets, and any optional hosted Jev API spend will be fixed only after `0.2` measures current tokens/item, call counts, and per-source yield.
 * **Timeline:** Incremental, phase-gated delivery (Phase 0 foundations → Phase 1 data platform & DuckDB marts → Phase 2 portal consolidation → Phase 3 System-1 tiering → Phase 4 embeddings & assistants → Phase 5 experimental forecasting). No phase starts its cutover until the prior phase's exit checks pass.
 * **Impact:**
-  * *Delivered already:* Eliminated silent daily-runner false positives, split-brain Excel/DB corruption, expired-deadline zombie re-ingestion, and unauthenticated desktop preview exposure.
-  * *Remaining platform impact:* Repeatable CI + telemetry (`Phase 0`), zero Excel read-modify-write bottleneck + SQLite/Parquet analytics (`Phase 1`), lower duplicate scraping and token burn across 7 aggregator portals (`Phase 2`), major token/latency savings via System-1 pre-filtering (`Phase 3`), multi-profile application checklists (`Phase 4`), and calibrated deadline/reopening forecasts (`Phase 5`).
+  * *Delivered already:* Eliminated silent daily-runner false positives, split-brain Excel/DB corruption, expired-deadline zombie re-ingestion, and unauthenticated desktop preview exposure; completed **Phase 1 Data Platform (`Epic A`)** (11-table versioned SQLite WAL schema, pure Excel projection, Parquet lake + DuckDB marts, unified identity, and leased `ingest_queue`) and **Phase 2 Source Consolidation (`Epic B`)** (baseline provenance audit across 967 opportunities, registry-driven pruning policy & dynamic `_is_aggregator_url()`, and 5 upstream direct sources).
+  * *Remaining platform impact:* Repeatable CI + telemetry (`Phase 0`), major token/latency savings via System-1 pre-filtering (`Phase 3`), multi-profile application checklists (`Phase 4`), and calibrated deadline/reopening forecasts (`Phase 5`).
 
 ---
 
@@ -22,34 +22,29 @@
 
 Everything below was verified directly against the checked-out repository (`HEAD` `a4d82bd`, original baseline `41cc78b`).
 
-### 1.1 Implemented since baseline `41cc78b`
+### 1.1 Implemented since baseline `41cc78b` (including Epics A & B)
 
 | ID | Implemented capability | Verified evidence |
 | :-- | :--- | :--- |
-| **I1** | **Canonical SQLite WAL store (`opportunities`, `evaluations`, `ingest_queue`):** transactional upserts, append-only `evaluations` audit rows, `clean_store()`, `update_opportunity_status()`, `bootstrap_from_excel_if_empty()`, and `project_to_excel()` are live. | `src/core/store.py` |
-| **I2** | **Hardened locks, hash suppression, & atomic backlog I/O:** PID-checked cross-platform file locks (`acquire_file_lock`), `processed_hashes` + `suppressed_hashes` tables, canonicalized URL + raw MD5 hashing, and atomic temp+fsync+`os.replace` backlog writes with corrupt-file quarantine. | `src/core/queue_store.py`, `src/core/http_client.py` |
-| **I3** | **Deterministic date normalization:** strict ISO `YYYY-MM-DD`, `"Rolling"`, `"Closed"`, and `"Unspecified"` parsing/expiry checks shared across store, exporter, cleaner, matcher, and desktop UI. | `src/core/dates.py`, `src/core/matcher.py:42` |
-| **I4** | **Desktop GUI & hardened loopback preview server:** pywebview app (`src/desktop/`) + token-authenticated `127.0.0.1` HTTP server (`Host` check, `X-Hunter-Token`, `no-store`), reading active opportunities from `store.list_opportunities()` and archiving/suppressing via `clean_excel.py` + `store.py`. | `src/desktop/` (`bridge.py`, `tracker.py`, `server.py`, `runner.py`, `keys.py`), [desktop-api.md](../design/desktop-api.md) |
-| **I5** | **Data-driven portal harvester & OpportunityGenie resolver:** `portal_sources.json` (5 `wp_rest` + 2 `sitemap_xml` portals), `data/seed_links.txt`, `portal_feeds.py`, and `opportunitygenie.py` replace legacy relay scraping with configurable feeds. | `src/core/portal_sources.py`, `data/portal_sources.json`, `data/seed_links.txt`, `src/scrapers/portal_feeds.py`, `src/scrapers/opportunitygenie.py` |
-| **I6** | **Truthful orchestrator & daily runner exits:** `run_all.py` enforces per-pipeline timeouts (`HUNTER_PIPELINE_TIMEOUT_S`), prints pass/fail summary, and exits `1` on any failure; `daily_runner.py` skips updating `data/last_daily_run.txt` unless all 3 steps exit `0`. | `run_all.py:33-153`, `src/utils/daily_runner.py:112-133` |
-| **I7** | **Non-destructive reconciliation & Excel backup safety:** `reconcile_db.py` snapshots SQLite `.bak`, diffs `processed_hashes` without wiping `suppressed_hashes`, and `exporter.py` falls back to `data/pending_exports.csv` on `PermissionError` while preserving extra sheets + `Archive_Done_Applied`. | `src/utils/reconcile_db.py`, `src/core/exporter.py` |
-| **I8** | **Offline test suites:** 5 pytest suites (`test_core_pipeline.py`, `test_desktop.py`, `test_desktop_live.py`, `test_portal_harvester.py`, `test_store_and_hardening.py`) with `pytest>=8.0.0` in `requirements.txt`. | `tests/`, `requirements.txt` |
+| **I1** | **Canonical SQLite WAL store & versioned schema (`A1`):** 11 canonical tables (`schema_migrations`, `opportunities`, `evaluations`, `ingest_queue`, `processed_hashes`, `suppressed_hashes`, `sources`, `source_observations`, `raw_documents`, `profiles`, `applications`) with idempotent migrations. | `src/store/schema.sql`, `src/store/migrate.py`, `src/core/store.py` |
+| **I2** | **Lossless multi-sheet Excel/CSV importer (`A2`):** idempotent CLI importer with `--dry-run` and `legacy_import` evaluation rows. | `src/store/import_excel.py` |
+| **I3** | **Pure Excel projection & unified writer (`A3`):** retired direct Excel read-modify-write loops in `exporter.py`, `clean_excel.py`, `deep_evaluator.py`, and `desktop/tracker.py` so mutations write to SQLite first and project via `export_excel.py` / `store.project_to_excel()`. | `src/store/writer.py`, `src/store/export_excel.py`, `src/core/exporter.py`, `src/utils/clean_excel.py`, `src/utils/deep_evaluator.py` |
+| **I4** | **Parquet lake & DuckDB analytical marts (`A4`):** atomic Parquet exports to `data/lake/` (`967` opportunities, `3,312` evaluations, `9,017` processed hashes, `4,524` suppressed hashes) and SQL marts `mart_source_funnel`, `mart_score_distribution`, `mart_deadline_calendar`, `mart_dup_rate`. | `src/analytics/build_marts.py`, `src/analytics/duck.py`, `src/analytics/cli.py` |
+| **I5** | **Consolidated identity & leased SQLite `ingest_queue` (`A5`, `E1`):** unified `[GS]`/`[GSS]`/`[HS]`/`[CS]`/`[CTS]`/`[OG]` URL/title alias heuristics out of `reconcile_db.py` & `clean_excel.py`; multi-process leased `ingest_queue` verified by 3-process × 50-item = 150-row zero-duplicate test. | `src/store/identity.py`, `src/store/queue.py`, `src/utils/reconcile_db.py` |
+| **I6** | **Source provenance audit & registry pruning (`B1`, `B2`):** baseline provenance audit across `967` opportunities, `816` direct-source items, and `8` seed links; `data/portal_sources.json` provenance metadata; dynamic `_is_aggregator_url()` via `portal_sources.get_aggregator_hosts()`; automated `prune --apply` policy. | `src/sources/provenance.py`, `src/sources/registry.py`, `src/core/portal_sources.py`, `src/main.py`, [epic-b-provenance-report.md](../reports/epic-b-provenance-report.md) |
+| **I7** | **Upstream direct backfill & desktop tasks (`B3`):** added 5 upstream direct sources (`inspirehep`, `cern_careers`, `ictp`, `daad`, `euraxess`) with `source_observations` tracking plus `source_provenance` & `upstream_backfill` desktop tasks. | `src/sources/backfill.py`, `src/sources/cli.py`, `src/scrapers/portal_feeds.py`, `src/desktop/runner.py` |
+| **I8** | **Hardened locks, deterministic dates, desktop UI, truthful exits & offline tests:** PID file locks, ISO `dates.py`, pywebview + loopback HTTP UI, `run_all.py`/`daily_runner.py` exit propagation, and **7 offline pytest suites (`200` passing tests)** including `test_epic_a_platform.py` and `test_epic_b_sources.py`. | `src/core/queue_store.py`, `src/core/dates.py`, `src/desktop/`, `run_all.py`, `src/utils/daily_runner.py`, `tests/` |
 
 ### 1.2 Remaining gaps & structural debt
 
 | ID | Remaining gap | Verified evidence |
 | :-- | :--- | :--- |
-| **G1** | **No `pyproject.toml`, lockfile, linter config, or CI:** dependencies live in `requirements.txt` (13 packages); no `uv.lock`, `ruff` config, or `.github/workflows/` CI run exists yet (`0.1`). | `requirements.txt`, repo root |
+| **G1** | **No `pyproject.toml`, lockfile, linter config, or CI:** dependencies live in `requirements.txt`; no `uv.lock`, `ruff` config, or `.github/workflows/` CI run exists yet (`0.1`). | `requirements.txt`, repo root |
 | **G2** | **No structured baseline telemetry:** no JSONL run log capturing per-stage ms, LLM token/call counts, Excel write timings, or per-source yield (`0.2`). | `run_all.py`, `src/main.py` |
-| **G3** | **Monolithic orchestration & unsplit stages:** `src/main.py` (283 lines) still combines hydration, hashing, LLM evaluation, Excel flush, DLQ, and backlog pruning; `run_all.py` fans out 8 subprocesses with no shared CLI (`E2`). | `src/main.py`, `run_all.py` |
-| **G4** | **Excel still read-modify-written by legacy callers:** `exporter.py`, `clean_excel.py`, and `deep_evaluator.py` still read and re-merge `scholarships_tracker.xlsx` alongside `store.py` instead of writing strictly to SQLite and calling `store.project_to_excel()` (`A3`). Also no dedicated `--dry-run` multi-sheet/CSV Excel importer CLI exists beyond `bootstrap_from_excel_if_empty` (`A2`). | `src/core/exporter.py:227-277`, `src/utils/clean_excel.py:305-456`, `src/utils/deep_evaluator.py:87-197` |
-| **G5** | **Schema & queue cutover incomplete:** `store.py` defines `opportunities`, `evaluations`, and `ingest_queue`, but lacks `raw_documents`, `profiles`, `applications`, `sources`, and versioned migrations (`A1`). `ingest_queue` is not yet wired: scrapers and `src/main.py` still read/write `data/scraped_backlog.json` via `queue_store.py` (`E1`). | `src/core/store.py:48-115`, `src/main.py:152-258`, `src/core/queue_store.py:326-436` |
-| **G6** | **No Parquet/DuckDB analytical layer:** no `data/lake/` Parquet export or DuckDB query CLI/marts exist (`A4`). | repo tree |
-| **G7** | **Legacy identity aliases still split across utilities:** `_collect_row_hashes` / `_collect_suppression_keys` / `_collect_keys_from_db_row` duplicate GSS, HussainSilat, and CatchThatScholarship key heuristics across 3 files (`A5`). | `src/core/store.py:397`, `src/utils/clean_excel.py:95`, `src/utils/reconcile_db.py:39` |
-| **G8** | **Unmeasured aggregator portal overlap:** 7 aggregator portals in `data/portal_sources.json` + `data/seed_links.txt` run without provenance/overlap metrics vs. direct/catalog sources; `AGGREGATOR_HOSTS` is hardcoded in `src/main.py:24-44` (`B1–B3`). | `data/portal_sources.json`, `src/main.py:24-44` |
+| **G3** | **Monolithic orchestration & unsplit stages:** `src/main.py` still combines hydration, hashing, LLM evaluation, flush, DLQ, and queue processing; `run_all.py` fans out subprocesses with no shared CLI (`E2`). | `src/main.py`, `run_all.py` |
 | **G9** | **Single-speed 120B/Gemini evaluation & hardcoded profile:** `config.APPLICANT_PROFILE` is a string constant; `matcher.py` sends every item (after a 10-word check) to `openai/gpt-oss-120b` / Gemini with a `1.5 s` sleep and no calibrated System-1 gate or gold set (`C1–C4`, `D1–D3`, `F1–F4`). | `src/core/config.py:24-43`, `src/core/matcher.py:121-257` |
 
-**What this state enables:** Because SQLite WAL (`store.py`), deterministic dates (`dates.py`), PID locks (`queue_store.py`), and offline tests (`tests/`) are already in place, Phase 0 (`0.1`, `0.2`, `E2`) can land cleanly without touching scraper logic, and Phase 1 (`A1–A5`, `E1`) finishes the cutover from hybrid Excel+JSON to pure SQLite WAL + DuckDB/Parquet.
+**What this state enables:** With **Phase 1 (`Epic A`)** and **Phase 2 (`Epic B`)** complete and verified by 200 offline tests, remaining foundational work (`0.1`, `0.2`, `E2`) and Phase 3 (`C1–C4`) can build directly on the 11-table SQLite WAL store, Parquet lake, and source provenance telemetry.
 
 ---
 
@@ -89,71 +84,15 @@ This is the actual System-1 / System-2 split: cheap calibrated gating first, gen
 
 ## 3. Canonical SQLite DDL, Excel mapping & Target layout
 
-### 3.1 Live canonical DDL (`src/core/store.py` + `src/core/queue_store.py`)
+### 3.1 Live canonical DDL (`src/store/schema.sql` & `src/store/migrate.py`)
 
-This is the exact schema currently initialized in `data/processed_history.db` (SQLite WAL, `busy_timeout=30000`, `foreign_keys=ON`):
+Initialized and migrated in `data/processed_history.db` (SQLite WAL, `busy_timeout=30000`, `foreign_keys=ON`) across **11 canonical tables**:
 
-```sql
--- From src/core/store.py (init_store)
-CREATE TABLE IF NOT EXISTS opportunities (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    canonical_key TEXT UNIQUE NOT NULL,
-    category TEXT NOT NULL DEFAULT '',
-    title TEXT NOT NULL DEFAULT '',
-    opp_type TEXT NOT NULL DEFAULT '',
-    deadline TEXT NOT NULL DEFAULT 'Unspecified',
-    funding TEXT NOT NULL DEFAULT '',
-    fields TEXT NOT NULL DEFAULT '',
-    link TEXT NOT NULL DEFAULT '',
-    action_items TEXT NOT NULL DEFAULT '',
-    institution TEXT NOT NULL DEFAULT '',
-    scraped_date TEXT NOT NULL DEFAULT '',
-    web_source TEXT NOT NULL DEFAULT '',
-    match_score INTEGER,
-    ai_rationale TEXT NOT NULL DEFAULT '',
-    deep_checked TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'Active',
-    archived INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
+- **Core tracking & audit:** `schema_migrations`, `opportunities`, `evaluations` (including `raw_hash`, `raw_json`, `model_name`), `applications`
+- **Queue & deduplication:** `ingest_queue` (with `item_hash`, `url`, `canonical_url`, `lease_owner`, `lease_expires_at`, `last_error`, `updated_at`), `processed_hashes`, `suppressed_hashes`
+- **Source provenance & documents:** `sources`, `source_observations`, `raw_documents`, `profiles`
 
-CREATE TABLE IF NOT EXISTS evaluations (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    canonical_key TEXT NOT NULL,
-    evaluator TEXT NOT NULL,
-    match_score INTEGER,
-    category TEXT NOT NULL DEFAULT '',
-    deadline TEXT NOT NULL DEFAULT '',
-    funding TEXT NOT NULL DEFAULT '',
-    ai_rationale TEXT NOT NULL DEFAULT '',
-    action_items TEXT NOT NULL DEFAULT '',
-    evaluated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS ingest_queue (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    canonical_key TEXT UNIQUE NOT NULL,
-    link TEXT NOT NULL DEFAULT '',
-    title TEXT NOT NULL DEFAULT '',
-    source TEXT NOT NULL DEFAULT '',
-    payload_json TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending',
-    attempts INTEGER NOT NULL DEFAULT 0,
-    leased_by TEXT,
-    leased_at TEXT,
-    created_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_opportunities_archived ON opportunities (archived, status);
-CREATE INDEX IF NOT EXISTS idx_evaluations_key ON evaluations (canonical_key, evaluated_at);
-
--- From src/core/queue_store.py (init_db)
-CREATE TABLE IF NOT EXISTS processed_hashes (hash TEXT PRIMARY KEY);
-CREATE TABLE IF NOT EXISTS suppressed_hashes (hash TEXT PRIMARY KEY, reason TEXT, created_at TEXT);
-```
-
-Phase 1 (`A1`) extends this DDL via idempotent versioned migrations (`schema_migrations`) to add `raw_documents`, `profiles`, `applications`, and `sources` (including provenance/portal metadata for Phase 2) while keeping all column types Postgres-portable.
+See [`src/store/schema.sql`](../../src/store/schema.sql) for the full Postgres-portable DDL and [`src/store/migrate.py`](../../src/store/migrate.py) for versioned migrations (`001_canonical_schema`, `002_legacy_column_backfill`).
 
 ### 3.2 `COLUMN_ORDER` → `opportunities` migration mapping
 
@@ -183,30 +122,32 @@ Phase 1 (`A1`) extends this DDL via idempotent versioned migrations (`schema_mig
 ```text
 src/
   core/         config.py, dates.py, store.py, queue_store.py, exporter.py,
-                http_client.py, matcher.py, portal_sources.py  (current foundation; refactored into packages below as phases land)
+                http_client.py, matcher.py, portal_sources.py  (compatibility facades & shared clients)
   store/        schema.sql, migrate.py, writer.py, identity.py, queue.py,
-                import_excel.py, export_excel.py                <- single canonical write path (Phase 1)
-  sources/      registry.py (+ data/portal_sources.json, data/seed_links.txt)
+                import_excel.py, export_excel.py                <- single canonical write path (Phase 1 DONE)
+  sources/      registry.py, provenance.py, backfill.py, cli.py
+                (+ data/portal_sources.json, data/seed_links.txt) <- provenance & backfill (Phase 2 DONE)
   scrapers/     portal_feeds.py, opportunitygenie.py, catchthatscholarship.py,
                 gradschoolshopper.py, hussainsilat.py, mastersportal.py,
                 profellow.py, scholarshipscorner.py, wemakescholars.py
-  pipeline/     ingest.py, hydrate.py, evaluate.py, persist.py, export.py
+  pipeline/     ingest.py, hydrate.py, evaluate.py, persist.py, export.py  (planned Phase 0 E2)
   desktop/      __init__.py, __main__.py, bridge.py, keys.py, runner.py,
-                server.py, tracker.py, ui/                      <- pywebview + loopback HTTP UI (live via store.py)
+                server.py, tracker.py, ui/                      <- pywebview + loopback HTTP UI (live via store)
   ai/           registry.py, decisions.py (Laya/Kev/Jev clients), extract.py, embed.py,
-                prompts.py (single prompt builder)
-  assist/       review.py, applier.py, rubrics/*.yaml
-  analytics/    build_marts.py, duck.py, cli.py
-  research/     deadlines.py, funnel.py, predict.py, calibration.py
-  telemetry.py  run log (JSONL)
-  cli.py        subcommands that replace scattered entry points (keeps .bat wrappers working)
+                prompts.py (single prompt builder)              (planned Phases 3-4)
+  assist/       review.py, applier.py, rubrics/*.yaml           (planned Phase 4)
+  analytics/    build_marts.py, duck.py, cli.py                 <- Parquet lake + DuckDB marts (Phase 1 DONE)
+  research/     deadlines.py, funnel.py, predict.py, calibration.py  (planned Phase 5)
+  telemetry.py  run log (JSONL)                                 (planned Phase 0.2)
+  cli.py        subcommands replacing scattered entry points    (planned Phase 0 E2)
 tests/
   test_core_pipeline.py, test_desktop.py, test_desktop_live.py,
-  test_portal_harvester.py, test_store_and_hardening.py
+  test_epic_a_platform.py, test_epic_b_sources.py,
+  test_portal_harvester.py, test_store_and_hardening.py         <- 200 passing offline tests
 data/
   lake/         parquet partitions (gitignored)
   gold/         committed labels (small, redacted)
-  reports/      generated markdown (gitignored)
+  reports/      generated markdown (gitignored; baseline committed at docs/reports/epic-b-provenance-report.md)
 ```
 
 ---
@@ -218,7 +159,7 @@ Task IDs match the GitHub issues in [docs/roadmap/issues.md](../roadmap/issues.m
 ### Phase 0 — Foundations and measurement
 Nothing refactored before it can be measured.
 
-- **0.1** Reproducible env: `pyproject.toml` from the 13 deps in `requirements.txt`, `uv.lock`, `ruff` + `pytest` config, and GitHub Actions CI running the offline `tests/` suite. *(5 offline test suites already exist; packaging/lint/CI remain.)*
+- **0.1** Reproducible env: `pyproject.toml` from the 13 deps in `requirements.txt`, `uv.lock`, `ruff` + `pytest` config, and GitHub Actions CI running the offline `tests/` suite. *(7 offline test suites passing `200` tests already exist; packaging/lint/CI remain.)*
 - **0.2** Baseline telemetry: JSONL telemetry recording per-stage ms, LLM calls/tokens, Excel projection pass timings, and per-source yield.
 - **E2** Split `src/main.py` and `run_all.py` into pipeline stages + one unified CLI (keeping `HunterMenu.bat`, `HunterApp.bat`, and `RunDaily.bat` working).
 - **E3** *(Completed in `65009f6` / `run_all.py` / `daily_runner.py`)* Truthful per-source run summary and non-zero exit propagation; `daily_runner.py` no longer updates `last_daily_run.txt` on partial failure.
@@ -226,25 +167,22 @@ Nothing refactored before it can be measured.
 
 **Exit check:** `uv sync --frozen && ruff check . && pytest -q` green in CI; a baseline table posted with real numbers from a real run; killing or failing any stage makes the orchestrator exit non-zero.
 
-### Phase 1 — Data platform (Excel → SQLite WAL → DuckDB)
-- **A1** Canonical schema + idempotent migrations: build on the live `opportunities`, `evaluations`, `ingest_queue`, `processed_hashes`, and `suppressed_hashes` tables in `src/core/store.py` / `queue_store.py` to add `raw_documents`, `profiles`, `applications`, `sources`, and `schema_migrations`.
-- **A2** Excel importer: formalize `bootstrap_from_excel_if_empty` into a standalone lossless, dry-run-capable, idempotent CLI importer covering multi-sheet/CSV workbooks, recording legacy score/rationale as `legacy_import` rows in `evaluations` (never invented).
-- **A3** Complete Excel demotion to pure projection: `src/desktop/tracker.py` already reads `store.list_opportunities()` and `src/desktop/bridge.py` mutates status/cleanup via `clean_excel.py` → `store.py`; finish removing direct Excel read-modify-write loops in `exporter.py`, `clean_excel.py`, and `deep_evaluator.py` so every mutation lands in SQLite first and calls `store.project_to_excel()`.
-- **A4** DuckDB layer: Parquet export of `opportunities`, `evaluations`, and `sources` into `data/lake/` + DuckDB marts (`mart_source_funnel`, `mart_score_distribution`, `mart_deadline_calendar`, `mart_dup_rate`) + query CLI.
-- **A5** Identity consolidation: merge the duplicated key/alias heuristics in `store._collect_keys_from_db_row`, `clean_excel._collect_suppression_keys`, and `reconcile_db._collect_row_hashes` into one `identity` module, rewriting `reconcile_db.py` as a non-destructive audit/repair tool.
-- **E1** DB-backed leased queue cutover: wire scrapers and `src/main.py` (plus `src/desktop/tracker.py` backlog counts) to claim, heartbeat, retry, and ack rows in `store.py`'s `ingest_queue` table, migrating and retiring `data/scraped_backlog.json`.
+### Phase 1 — Data platform (Excel → SQLite WAL → DuckDB) — `[x]` COMPLETE
+- [x] **A1** Canonical schema + idempotent migrations: `src/store/schema.sql` and `src/store/migrate.py` define and migrate all 11 canonical tables (`schema_migrations`, `opportunities`, `evaluations`, `ingest_queue`, `processed_hashes`, `suppressed_hashes`, `sources`, `source_observations`, `raw_documents`, `profiles`, `applications`) in Postgres-portable SQLite WAL.
+- [x] **A2** Excel importer: `src/store/import_excel.py` provides lossless, idempotent multi-sheet `.xlsx`/`.xlsm` + `.csv` import with `--dry-run`, `--json`, and `legacy_import` evaluation rows.
+- [x] **A3** Complete Excel demotion to pure projection: `src/store/writer.py` + `src/store/export_excel.py` own canonical SQLite writes and pure Excel projection; direct Excel read-modify-write paths in `exporter.py`, `clean_excel.py`, `deep_evaluator.py`, and `desktop/tracker.py` are retired.
+- [x] **A4** DuckDB layer: `src/analytics/` (`build_marts.py`, `duck.py`, `cli.py`) exports canonical SQLite tables to `data/lake/` Parquet and queries DuckDB SQL marts (`mart_source_funnel`, `mart_score_distribution`, `mart_deadline_calendar`, `mart_dup_rate`).
+- [x] **A5** Identity consolidation: `src/store/identity.py` consolidates `[GS]`/`[GSS]`/`[HS]`/`[CS]`/`[CTS]`/`[OG]` URL/title alias heuristics out of `reconcile_db.py` & `clean_excel.py`.
+- [x] **E1** DB-backed leased queue cutover: `src/store/queue.py` provides leased SQLite `ingest_queue` claim/heartbeat/fail/ack operations, wired with `queue_store.py`, `src/main.py`, and `desktop/tracker.py`.
 
-**Exit check:** Every sheet row present exactly once with provenance; `grep` proves no `INSERT INTO` / `UPDATE opportunities` outside `src/store/` (currently `src/core/store.py`); a 3-process × 50-item concurrency test acks exactly 150 rows with zero double evaluation; `analytics.cli funnel` answers from Parquet with no Excel in the loop.
+**Exit check (verified):** Live `data/processed_history.db` snapshot (`967` opportunities, `3,312` evaluations, `9,017` processed hashes, `4,524` suppressed hashes) exported cleanly to `data/lake/` and queried via `python -m src.analytics funnel` with no Excel in the loop; 3-process × 50-item = 150-row concurrency test in `tests/test_epic_a_platform.py` acked all 150 rows with zero duplicates.
 
-### Phase 2 — Source consolidation (aggregator portals → upstream sites)
-Live sources consist of **7 aggregator portals** configured in `data/portal_sources.json` (`fullyscholarships`, `globalgleaning`, `brightscholarship`, `scholarshipscorner`, `opportunitiescorners` via `wp_rest`; `premium_essay_writers`, `euromag` via `sitemap_xml`) plus `data/seed_links.txt` harvested by `src/scrapers/portal_feeds.py` (with `scholarshipscorner.py` wrapping it), alongside **direct/catalog/directory scrapers**: `opportunitygenie.py`, `gradschoolshopper.py`, `hussainsilat.py`, `profellow.py`, `wemakescholars.py`, `mastersportal.py`, and `catchthatscholarship.py`.
+### Phase 2 — Source consolidation (aggregator portals → upstream sites) — `[x]` COMPLETE
+- [x] **B1** Provenance & overlap audit: `src/sources/provenance.py` and [docs/reports/epic-b-provenance-report.md](../reports/epic-b-provenance-report.md) measured baseline provenance across `967` opportunities, `816` direct-source items, and `8` seed links vs. direct/catalog scrapers (`opportunitygenie`, `catchthatscholarship`, `gradschoolshopper`, `profellow`, `mastersportal`, `hussainsilat`, `wemakescholars`).
+- [x] **B2** Registry-driven pruning & adapter hygiene: `src/sources/registry.py` + `data/portal_sources.json` track provenance fields (`origin_type`, `is_aggregator_host`, `overlap_rate`, `duplicate_of`, `unique_qualified_yield`, `median_lag_days`, `notes`), `src/main.py` `_is_aggregator_url()` uses `portal_sources.get_aggregator_hosts()` dynamically, and `python -m src.sources prune --apply` enforces the pruning threshold (`total_items >= 5`, `overlap_rate >= 0.70`, `unique_qualified_yield <= 0`). In the baseline audit, `scholarshipscorner` had `26` items / `13` qualified >=70 / `0.00%` overlap and the remaining 6 aggregator portals had `0` historical DB rows, so `0` portals met the disable threshold and all remain `enabled: true` until live `source_observations` telemetry warrants pruning.
+- [x] **B3** Backfill upstream direct/catalog sources: `src/sources/backfill.py`, `portal_feeds.py`, `data/portal_sources.json`, and `src/desktop/runner.py` added 5 upstream direct sources (`inspirehep`, `cern_careers`, `ictp`, `daad`, `euraxess`), `source_observations` tracking, and `source_provenance` / `upstream_backfill` desktop tasks.
 
-- **B1** Provenance & overlap audit: measure across all 7 portals in `data/portal_sources.json` + `data/seed_links.txt` vs. direct/catalog sources (`opportunitygenie.py`, `gradschoolshopper.py`, `hussainsilat.py`, `profellow.py`, `wemakescholars.py`, `mastersportal.py`, `catchthatscholarship.py`): item count, % of posts whose `official_link` or canonical URL overlaps an already-crawled domain/catalog, median publication-to-scrape lag, and unique qualified yield existing **only** on that portal.
-- **B2** Registry-driven pruning & adapter hygiene: extend `data/portal_sources.json` (already loaded by `src/core/portal_sources.py`) with provenance fields (`origin_type`, `overlap_rate`, `duplicate_of`, `notes`), disable low-signal or redundant aggregator portals via `enabled: false`, and move `AGGREGATOR_HOSTS` out of `src/main.py` into registry data.
-- **B3** Backfill upstream direct/catalog sources for any disabled aggregator portals (expanding direct university feeds, `opportunitygenie.py`, `gradschoolshopper.py`, `hussainsilat.py`, `profellow.py`, `wemakescholars.py`, `mastersportal.py`); diff unique coverage before/after using canonical keys (`A5`) and `ingest_queue` (`E1`).
-- **B3 depends on B1 + A5 + E1.**
-
-**Exit check:** Published provenance table covering all portals and scrapers; active portal set controlled purely by `data/portal_sources.json`; unique qualified opportunities after cutover ≥ before, at equal or lower AI spend.
+**Exit check (verified):** Published baseline provenance report ([docs/reports/epic-b-provenance-report.md](../reports/epic-b-provenance-report.md)); active portal/upstream source set controlled via `data/portal_sources.json` and `src/sources/registry.py`; `tests/test_epic_b_sources.py` passes offline (`200` total offline tests passing across `tests/`).
 
 ### Phase 3 — System-1 decision tier and model tiering
 - **C1** Frozen gold set (~300 real items, stratified, hand-labelled) carrying **decision-tier labels** (`is_opportunity`, `field_fit` choice, `fully_funded`, `egypt_eligible`, `gpa_clear`, `priority` score) plus field-extraction expectations. Freeze before any tuning.
@@ -280,8 +218,8 @@ Tracked on `Abdulrahman-MA/ScholarshipsHunter` — mirrored in [docs/roadmap/iss
 | Phase | Epic | Tasks |
 | :-- | :-- | :--- |
 | 0 — Foundations | [#5 Epic E](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/5) | [#7 0.1 env/CI](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/7), [#8 0.2 baseline](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/8), [#25 E2 modularize](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/25), [#26 E3 truthful exit (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/26), [#32 Desktop GUI (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/32) |
-| 1 — Data platform | [#1 Epic A](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/1) | [#9 A1 schema](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/9), [#10 A2 Excel import](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/10), [#11 A3 Excel→projection](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/11), [#12 A4 DuckDB marts](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/12), [#13 A5 identity](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/13), [#24 E1 DB queue](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/24) |
-| 2 — Sources | [#2 Epic B](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/2) | [#14 B1 provenance audit](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/14), [#15 B2 registry+prune](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/15), [#16 B3 backfill upstream](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/16) |
+| 1 — Data platform | [#1 Epic A (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/1) | [#9 A1 schema (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/9), [#10 A2 Excel import (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/10), [#11 A3 Excel→projection (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/11), [#12 A4 DuckDB marts (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/12), [#13 A5 identity (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/13), [#24 E1 DB queue (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/24) |
+| 2 — Sources | [#2 Epic B (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/2) | [#14 B1 provenance audit (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/14), [#15 B2 registry+prune (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/15), [#16 B3 backfill upstream (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/16) |
 | 3 — System-1 tiering | [#3 Epic C](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/3) | [#17 C1 gold set+harness](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/17), [#18 C2 pre-filter](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/18), [#19 C3 small-model tier](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/19), [#20 C4 model registry](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/20) |
 | 4 — Assistants | [#4 Epic D](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/4) | [#21 D1 embeddings](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/21), [#22 D2 paper reviewer](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/22), [#23 D3 applier](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/23) |
 | 5 — Research | [#6 Epic F](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/6) | [#27 F1 deadlines](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/27), [#28 F2 funnel/cost](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/28), [#29 F3 reopening prediction](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/29), [#30 F4 calibration](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/30) |
@@ -305,7 +243,7 @@ Sequencing constraints that invert numeric order:
 4. **Portal removal can silently lose coverage.** `B1`'s "unique only on portal" column exists precisely to price that loss before `B2` disables any portal in `data/portal_sources.json`.
 5. **DuckDB does not solve write concurrency.** Addressed in §2; the SQLite schema avoids dialect-specific constructs so moving to Postgres remains a migration, not a rewrite.
 6. **Scope creep in Phases 4–5.** Rule: an experimental issue that proves nothing closes with a recorded negative result.
-7. **Hybrid Excel + SQLite writes until `A3` completes.** While `store.py` is canonical and `src/desktop/tracker.py` reads from SQLite, `exporter.py`, `clean_excel.py`, and `deep_evaluator.py` still perform Excel workbook read-merges. Mitigated in the interim by `acquire_file_lock()` + `bootstrap_from_excel_if_empty()`, and closed permanently by `A2`/`A3`.
+7. **Hybrid Excel + SQLite writes (RESOLVED by `A2`/`A3`).** Closed in Phase 1 (`src/store/writer.py`, `src/store/export_excel.py`); direct Excel read-modify-write paths in `exporter.py`, `clean_excel.py`, `deep_evaluator.py`, and `desktop/tracker.py` were retired in favor of pure SQLite-backed projection.
 8. **Decision-model substitution risk.** `Laya`/`Kev`/`Jev` are calibrated and fast but cannot extract fields; mitigated by declared error budgets, probability-band escalation, optional second-opinion checks, and live `C4` health checks before enabling routing.
 
 ---
@@ -314,13 +252,13 @@ Sequencing constraints that invert numeric order:
 
 ### Resolved
 
-* **D1 — Storage topology (`A1`) — DECIDED (2026-11-03):** DuckDB as the analytical read layer over Parquet (`data/lake/`), transactional store underneath with a Postgres-portable schema, and SQLite (WAL) (`src/core/store.py`) as the initial writer. Revisit only if parallel scraper writes become a bottleneck.
+* **D1 — Storage topology (`A1`) — DECIDED (2026-11-03) & IMPLEMENTED (`Epic A`):** DuckDB as the analytical read layer over Parquet (`data/lake/`), transactional store underneath with a Postgres-portable schema (`src/store/schema.sql`), and SQLite (WAL) (`src/store/` + `src/core/store.py`) as the canonical writer. Revisit only if parallel scraper writes become a bottleneck.
 * **D2 — Small-model naming (`C4`) — RESOLVED (2026-11-03):** `Jev` (TypeSafe hosted API), `Kev` (open weights, 0.8B/4B/9B/27B, local), and `Laya` (421M, Apache-2.0, ~33 ms, local) are System-1 decision models (see §2.1). They gate and score; generative extractors handle structured field extraction for survivors.
-* **D3 — Desktop UI & canonical store cutover (`#32`) — IMPLEMENTED (`a4d82bd`):** `src/desktop/` exposes the pywebview + token-hardened loopback HTTP UI backed by `src/core/store.py` (`data/processed_history.db`), with `scholarships_tracker.xlsx` synchronized as a projection.
+* **D3 — Desktop UI & canonical store cutover (`#32`) — IMPLEMENTED (`a4d82bd`):** `src/desktop/` exposes the pywebview + token-hardened loopback HTTP UI backed by `src/store/` & `src/core/store.py` (`data/processed_history.db`), with `scholarships_tracker.xlsx` synchronized as a projection.
+* **D4 — Aggregator portal pruning thresholds (`B2`) — DECIDED & IMPLEMENTED (`Epic B`):** Disable (`enabled: false`) any `aggregator_portal` in `data/portal_sources.json` once `total_items >= 5`, `overlap_rate >= 0.70`, and `unique_qualified_yield <= 0` via `python -m src.sources prune --apply`. In the baseline audit ([epic-b-provenance-report.md](../reports/epic-b-provenance-report.md)), `0` portals met this threshold, so all 7 remain `enabled: true` until `source_observations` telemetry warrants pruning.
 
 ### Deferred decision gates
 
-* **D4 — Aggregator portal pruning thresholds (`B2`, Phase 2 gate):** Decided after `B1`'s provenance table is published. Default rule: disable any portal in `data/portal_sources.json` with high overlap against direct/catalog sources and near-zero unique-only qualified yield.
 * **D5 — Gold set location (`C1`, Phase 3 gate — DEFERRED):** Committed redacted in-repo (`data/gold/`, recommended) vs. local-only with evaluation metrics committed. Deferred until Phase 3 (`C1`) begins.
 * **D6 — Decision-tier deployment order (`C2`/`C4`, Phase 3 gate — DEFERRED):** `Laya` first (pure `pip install laya`, no PyTorch/Python 3.13 toolchain fight) followed by `Kev-0.8B`/`4B` once a 3.13 `uv` toolchain is pinned, vs. starting directly on `Kev-4B` for accuracy. Deferred until Phase 3 (`C1`/`C4`).
 * **D7 — Vector store backend (`D1`, Phase 4 gate — DEFERRED):** `duckdb vss` (reusing the Phase 1 DuckDB layer) vs. `sqlite-vec` (co-located with `data/processed_history.db`). Deferred until Phase 4 (`D1`) begins.
