@@ -18,30 +18,8 @@ SRC_DIR = os.path.dirname(os.path.abspath(__file__))
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
-from core import config, dates, exporter, http_client, queue_store
+from core import config, dates, exporter, http_client, portal_sources, queue_store
 from core.matcher import evaluate_opportunity
-
-AGGREGATOR_HOSTS = (
-    "fullyscholarships.com",
-    "globalgleaning.com",
-    "brightscholarship.com",
-    "scholarshipscorner.website",
-    "opportunitiescorners.com",
-    "premium-essay-writers.com",
-    "euromagopportunities.org",
-    "hussainsilat.com",
-    "opportunitygenie.org",
-    "tinyurl.com",
-    "bit.ly",
-    "t.co",
-    "cutt.ly",
-    "rb.gy",
-    "is.gd",
-    "ow.ly",
-    "buff.ly",
-    "shorturl.at",
-    "lnkd.in",
-)
 
 TRANSIENT_ERROR_TOKENS = (
     "no api keys",
@@ -63,7 +41,7 @@ def _is_aggregator_url(url: str) -> bool:
     host = (urlparse(url).hostname or "").lower()
     if not host:
         return False
-    return any(host == agg or host.endswith("." + agg) for agg in AGGREGATOR_HOSTS)
+    return any(host == agg or host.endswith("." + agg) for agg in portal_sources.get_aggregator_hosts())
 
 
 def _enrich_application_link(opp, msg: dict) -> None:

@@ -7,7 +7,14 @@
     "categories": "133,4002,4003,138,141,4081,137",
     "exclude_categories": "",
     "rss": "https://fullyscholarships.com/feed/",
-    "enabled": true
+    "origin_type": "aggregator_portal",
+    "is_aggregator_host": true,
+    "enabled": true,
+    "overlap_rate": 0.0,
+    "duplicate_of": "",
+    "unique_qualified_yield": 0,
+    "median_lag_days": null,
+    "notes": ""
   },
   "globalgleaning": {
     "key": "globalgleaning",
@@ -17,7 +24,14 @@
     "categories": "41,42,24",
     "exclude_categories": "44,43,45",
     "rss": "https://globalgleaning.com/feed/",
-    "enabled": true
+    "origin_type": "aggregator_portal",
+    "is_aggregator_host": true,
+    "enabled": true,
+    "overlap_rate": 0.0,
+    "duplicate_of": "",
+    "unique_qualified_yield": 0,
+    "median_lag_days": null,
+    "notes": ""
   },
   "brightscholarship": {
     "key": "brightscholarship",
@@ -27,7 +41,14 @@
     "categories": "15,929,16,13,8,18",
     "exclude_categories": "",
     "rss": "https://brightscholarship.com/feed/",
-    "enabled": true
+    "origin_type": "aggregator_portal",
+    "is_aggregator_host": true,
+    "enabled": true,
+    "overlap_rate": 0.0,
+    "duplicate_of": "",
+    "unique_qualified_yield": 0,
+    "median_lag_days": null,
+    "notes": ""
   },
   "scholarshipscorner": {
     "key": "scholarshipscorner",
@@ -37,7 +58,14 @@
     "categories": "27,28,2,84,2027,87",
     "exclude_categories": "",
     "rss": "https://scholarshipscorner.website/feed/",
-    "enabled": true
+    "origin_type": "aggregator_portal",
+    "is_aggregator_host": true,
+    "enabled": true,
+    "overlap_rate": 0.0,
+    "duplicate_of": "",
+    "unique_qualified_yield": 13,
+    "median_lag_days": null,
+    "notes": ""
   },
   "opportunitiescorners": {
     "key": "opportunitiescorners",
@@ -47,7 +75,14 @@
     "categories": "",
     "exclude_categories": "",
     "rss": "https://opportunitiescorners.com/feed/",
-    "enabled": true
+    "origin_type": "aggregator_portal",
+    "is_aggregator_host": true,
+    "enabled": true,
+    "overlap_rate": 0.0,
+    "duplicate_of": "",
+    "unique_qualified_yield": 0,
+    "median_lag_days": null,
+    "notes": ""
   },
   "premium_essay_writers": {
     "key": "premium_essay_writers",
@@ -55,9 +90,24 @@
     "base_url": "https://www.premium-essay-writers.com",
     "mode": "sitemap_xml",
     "sitemap": "https://www.premium-essay-writers.com/sitemap.xml",
-    "section_paths": ["/scholarships", "/scholarship-updates", "/internships"],
-    "url_filter": ["/scholarships/", "/scholarship-updates/", "/internships/"],
-    "enabled": true
+    "section_paths": [
+      "/scholarships",
+      "/scholarship-updates",
+      "/internships"
+    ],
+    "url_filter": [
+      "/scholarships/",
+      "/scholarship-updates/",
+      "/internships/"
+    ],
+    "origin_type": "aggregator_portal",
+    "is_aggregator_host": true,
+    "enabled": true,
+    "overlap_rate": 0.0,
+    "duplicate_of": "",
+    "unique_qualified_yield": 0,
+    "median_lag_days": null,
+    "notes": ""
   },
   "euromag": {
     "key": "euromag",
@@ -65,8 +115,116 @@
     "base_url": "https://www.euromagopportunities.org",
     "mode": "sitemap_xml",
     "sitemap": "https://www.euromagopportunities.org/sitemap.xml",
-    "section_paths": ["/scholarships", "/internships", "/exchange-programs"],
-    "url_filter": ["/scholarships/", "/internships/", "/exchange-programs/"],
-    "enabled": true
+    "section_paths": [
+      "/scholarships",
+      "/internships",
+      "/exchange-programs"
+    ],
+    "url_filter": [
+      "/scholarships/",
+      "/internships/",
+      "/exchange-programs/"
+    ],
+    "origin_type": "aggregator_portal",
+    "is_aggregator_host": true,
+    "enabled": true,
+    "overlap_rate": 0.0,
+    "duplicate_of": "",
+    "unique_qualified_yield": 0,
+    "median_lag_days": null,
+    "notes": ""
+  },
+  "inspirehep": {
+    "key": "inspirehep",
+    "name": "INSPIRE-HEP Jobs",
+    "origin_type": "direct_funding_agency",
+    "mode": "inspirehep_json",
+    "base_url": "https://inspirehep.net",
+    "api_url": "https://inspirehep.net/api/jobs?status=open&size=25&sort=mostrecent&rank=PHD&rank=MASTER",
+    "is_aggregator_host": false,
+    "enabled": true,
+    "overlap_rate": 0.0,
+    "duplicate_of": "",
+    "unique_qualified_yield": 0,
+    "median_lag_days": null,
+    "notes": ""
+  },
+  "cern_careers": {
+    "key": "cern_careers",
+    "name": "CERN Careers",
+    "origin_type": "direct_funding_agency",
+    "mode": "smartrecruiters_json",
+    "base_url": "https://careers.cern",
+    "api_url": "https://api.smartrecruiters.com/v1/companies/CERN/postings?limit=50",
+    "is_aggregator_host": false,
+    "enabled": true,
+    "overlap_rate": 0.0,
+    "duplicate_of": "",
+    "unique_qualified_yield": 0,
+    "median_lag_days": null,
+    "notes": ""
+  },
+  "ictp": {
+    "key": "ictp",
+    "name": "ICTP Education & Opportunities",
+    "origin_type": "direct_university",
+    "mode": "direct_html_index",
+    "base_url": "https://www.ictp.it",
+    "index_urls": [
+      "https://www.ictp.it/opportunity/postgraduate-diploma-programme",
+      "https://www.ictp.it/home/education"
+    ],
+    "url_filter": [
+      "/opportunity/",
+      "/home/education",
+      "/programme"
+    ],
+    "is_aggregator_host": false,
+    "enabled": true,
+    "overlap_rate": 0.0,
+    "duplicate_of": "",
+    "unique_qualified_yield": 0,
+    "median_lag_days": null,
+    "notes": ""
+  },
+  "daad": {
+    "key": "daad",
+    "name": "DAAD Scholarship Database",
+    "origin_type": "direct_funding_agency",
+    "mode": "direct_html_index",
+    "base_url": "https://www2.daad.de",
+    "index_urls": [
+      "https://www2.daad.de/deutschland/stipendium/datenbank/en/21148-scholarship-database/"
+    ],
+    "url_filter": [
+      "/stipendium/datenbank/en/"
+    ],
+    "is_aggregator_host": false,
+    "enabled": true,
+    "overlap_rate": 0.0,
+    "duplicate_of": "",
+    "unique_qualified_yield": 0,
+    "median_lag_days": null,
+    "notes": ""
+  },
+  "euraxess": {
+    "key": "euraxess",
+    "name": "EURAXESS Physics & Research Jobs",
+    "origin_type": "direct_funding_agency",
+    "mode": "direct_html_index",
+    "base_url": "https://euraxess.ec.europa.eu",
+    "index_urls": [
+      "https://euraxess.ec.europa.eu/jobs/search?f%5B0%5D=job_research_field%3A406"
+    ],
+    "url_filter": [
+      "/jobs/"
+    ],
+    "is_aggregator_host": false,
+    "enabled": true,
+    "overlap_rate": 0.0,
+    "duplicate_of": "",
+    "unique_qualified_yield": 0,
+    "median_lag_days": null,
+    "notes": ""
   }
 }

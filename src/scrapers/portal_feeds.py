@@ -10,11 +10,18 @@ from urllib.parse import urlparse
 from bs4 import BeautifulSoup
 
 _SRC_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_REPO_ROOT = os.path.dirname(_SRC_DIR)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
 from core import config, dates, http_client, portal_sources, queue_store
 from scrapers import opportunitygenie
+from src.sources import backfill as sources_backfill
+from src.sources import registry as sources_registry
+from src.store import identity as store_identity
+from src.store import writer as store_writer
 
 ROUNDUP_RE = re.compile(r"\btop[-\s]+\d+\b|\blist of\b|\bscholarships in [a-z]+\b", re.IGNORECASE)
 EXPLICIT_DEADLINE_RE = re.compile(
@@ -631,6 +638,7 @@ def run(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed-url", nargs="*", default=None, help="One or more seed or roundup URLs to harvest")
     parser.add_argument("--seed-file", type=str, default=config.SEED_LINKS_FILE, help="Path to seed links file")
     parser.add_argument("--include-seeds", action="store_true", help="Also harvest seed links from --seed-file")
+    parser.add_argument("--include-disabled", action="store_true", help="Harvest disabled portals as well")
     parser.add_argument("--no-eval", action="store_true", help="Skip triggering src/main.py backlog evaluation")
     args = parser.parse_args(argv)
 
@@ -660,7 +668,10 @@ def run(argv: list[str] | None = None) -> int:
 
     if portal_arg:
         if portal_arg.strip().lower() == "all":
-            selected_keys = [k for k, cfg in portals.items() if cfg.get("enabled", True)]
+            if args.include_disabled:
+                selected_keys = list(portals.keys())
+            else:
+                selected_keys = [k for k, cfg in portals.items() if cfg.get("enabled", True)]
         else:
             selected_keys = [k.strip() for k in portal_arg.split(",") if k.strip()]
 
@@ -670,15 +681,33 @@ def run(argv: list[str] | None = None) -> int:
                 print(f"[!] Unknown portal key '{key}', skipping.")
                 stats["failed"] += 1
                 continue
+            if not cfg.get("enabled", True) and not args.include_disabled:
+                print(f"[PortalFeeds] Skipping disabled portal '{key}' (pass --include-disabled to override).")
+                continue
             mode = cfg.get("mode", "wp_rest")
             print(f"[PortalFeeds] Harvesting {cfg.get('name', key)} ({mode})...")
+            portal_items: list[dict] = []
             if mode == "wp_rest":
-                harvested_items.extend(harvest_wp_rest_portal(cfg, pages, per_page, seen_urls, stats=stats))
+                portal_items = harvest_wp_rest_portal(cfg, pages, per_page, seen_urls, stats=stats)
             elif mode == "sitemap_xml":
-                harvested_items.extend(harvest_sitemap_portal(cfg, max_sitemap_urls, seen_urls, stats=stats))
+                portal_items = harvest_sitemap_portal(cfg, max_sitemap_urls, seen_urls, stats=stats)
+            elif mode in sources_backfill.UPSTREAM_MODES:
+                try:
+                    portal_items = sources_backfill.fetch_upstream_source(
+                        cfg,
+                        seen_urls=seen_urls,
+                        limit=pages * per_page,
+                    )
+                    stats["succeeded"] += 1
+                except Exception as exc:
+                    print(f"  [!] Upstream fetch failed for {cfg.get('name', key)}: {exc}")
+                    stats["failed"] += 1
             else:
-                rss_items = harvest_rss_portal(cfg, max_items=pages * per_page, seen_urls=seen_urls, stats=stats)
-                harvested_items.extend(rss_items)
+                portal_items = harvest_rss_portal(cfg, max_items=pages * per_page, seen_urls=seen_urls, stats=stats)
+            for item in portal_items:
+                if isinstance(item, dict):
+                    item.setdefault("source_key", key)
+            harvested_items.extend(portal_items)
 
     seed_targets: list[str] = []
     if args.include_seeds:
@@ -690,9 +719,48 @@ def run(argv: list[str] | None = None) -> int:
 
     for seed in seed_targets:
         print(f"[PortalFeeds] Harvesting seed URL: {seed}")
-        harvested_items.extend(harvest_seed_url(seed, max_fanout=15, seen_urls=seen_urls, stats=stats))
+        seed_items = harvest_seed_url(seed, max_fanout=15, seen_urls=seen_urls, stats=stats)
+        for item in seed_items:
+            if isinstance(item, dict) and not item.get("source_key"):
+                skey = sources_registry.normalize_source_key(str(item.get("source") or ""), portals=portals)
+                if skey and skey != "unknown":
+                    item["source_key"] = skey
+        harvested_items.extend(seed_items)
 
     added = queue_store.append_to_backlog(harvested_items) if harvested_items else 0
+    if harvested_items:
+        try:
+            observations = []
+            for item in harvested_items:
+                if not isinstance(item, dict):
+                    continue
+                link_val = str(item.get("link") or item.get("source_url") or "").strip()
+                title_val = str(item.get("title") or "").strip()
+                inst_val = str(item.get("institution") or "").strip()
+                ckey = store_identity.canonical_key_for_row(link_val, title_val, inst_val)
+                if not ckey or ckey == "nolink::::":
+                    continue
+                skey = str(item.get("source_key") or "").strip() or sources_registry.normalize_source_key(
+                    str(item.get("source") or ""),
+                    portals=portals,
+                )
+                if not skey or skey == "unknown":
+                    continue
+                observations.append({
+                    "canonical_key": ckey,
+                    "source_key": skey,
+                    "source_name": str(item.get("source") or ""),
+                    "source_url": str(item.get("source_url") or link_val),
+                    "official_url": str(item.get("official_link") or ""),
+                    "link": link_val,
+                    "title": title_val,
+                    "institution": inst_val,
+                    "published_at": str(item.get("published_at") or ""),
+                })
+            if observations:
+                store_writer.record_source_observations(observations)
+        except Exception as exc:
+            print(f"  [!] Warning: failed to record source observations: {exc}")
     print(f"[PortalFeeds] Harvested {len(harvested_items)} candidate(s); queued {added} new item(s) to backlog.")
 
     if not args.no_eval and (added > 0 or bool(queue_store.load_backlog())):

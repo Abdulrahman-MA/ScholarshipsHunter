@@ -101,6 +101,12 @@ TASKS: dict[str, Task] = {t.key: t for t in [
     Task("evaluate_url", "Manual URL evaluator", "Manual AI",
          lambda a: ["src/utils/manual_url_evaluator.py", "--url", a["url"]],
          (Arg("url", "Scholarship URL", "", "url"),)),
+    Task("source_provenance", "Source Provenance Audit", "B1 SQLite Audit",
+         lambda a: ["src/sources/cli.py", "provenance", "--output", a["output"]],
+         (Arg("output", "Report path", "data/reports/source_provenance.md", "text"),)),
+    Task("upstream_backfill", "Upstream Direct Backfill", "B3 Direct Feeds",
+         lambda a: ["src/sources/cli.py", "backfill", "--source", a["source"], "--limit", a["limit"], "--enqueue"],
+         (Arg("source", "Source key or 'all'", "all", "slug"), Arg("limit", "Items per source", "25", "int"))),
 ]}
 
 
