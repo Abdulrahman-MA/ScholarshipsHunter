@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import sqlite3
 from typing import Any
@@ -11,23 +12,26 @@ from . import config
 from . import dates
 from . import http_client
 from . import queue_store
+from ..store import identity
+from ..store import migrate
+from ..store import queue
 
 DONE_STATUSES = {"done", "applied", "completed", "submitted"}
 VALID_ROW_STATUSES = {"active", "done", "applied", "completed", "submitted"}
 
 
+def get_db_path(db_path: str | None = None) -> str:
+    """Resolve the active SQLite database path."""
+    return db_path or getattr(config, "DB_FILE", None) or config.PROCESSED_SQLITE_DB
+
+
 def canonical_key_for_row(link: str, title: str = "", institution: str = "") -> str:
     """Return the single canonical identity key for an opportunity row."""
-    clean_link = str(link or "").strip()
-    if clean_link.lower().startswith(("http://", "https://")):
-        return http_client.canonicalize_url(clean_link)
-    clean_title = str(title or "").strip().lower()
-    clean_inst = str(institution or "").strip().lower()
-    return f"nolink::{clean_title}::{clean_inst}"
+    return identity.canonical_key_for_row(link, title, institution)
 
 
 def _connect(db_path: str | None = None) -> sqlite3.Connection:
-    path = db_path or config.PROCESSED_SQLITE_DB
+    path = get_db_path(db_path)
     init_store(path)
     conn = sqlite3.connect(path, timeout=30.0)
     conn.row_factory = sqlite3.Row
@@ -39,80 +43,7 @@ def _connect(db_path: str | None = None) -> sqlite3.Connection:
 
 def init_store(db_path: str | None = None) -> None:
     """Ensure SQLite WAL canonical tables exist alongside dedup hash tables."""
-    path = db_path or config.PROCESSED_SQLITE_DB
-    queue_store.init_db(path)
-    conn = sqlite3.connect(path, timeout=30.0)
-    try:
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA busy_timeout=30000;")
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS opportunities (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                canonical_key TEXT UNIQUE NOT NULL,
-                category TEXT NOT NULL DEFAULT '',
-                title TEXT NOT NULL DEFAULT '',
-                opp_type TEXT NOT NULL DEFAULT '',
-                deadline TEXT NOT NULL DEFAULT 'Unspecified',
-                funding TEXT NOT NULL DEFAULT '',
-                fields TEXT NOT NULL DEFAULT '',
-                link TEXT NOT NULL DEFAULT '',
-                action_items TEXT NOT NULL DEFAULT '',
-                institution TEXT NOT NULL DEFAULT '',
-                scraped_date TEXT NOT NULL DEFAULT '',
-                web_source TEXT NOT NULL DEFAULT '',
-                match_score INTEGER,
-                ai_rationale TEXT NOT NULL DEFAULT '',
-                deep_checked TEXT NOT NULL DEFAULT '',
-                status TEXT NOT NULL DEFAULT 'Active',
-                archived INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS evaluations (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                canonical_key TEXT NOT NULL,
-                evaluator TEXT NOT NULL,
-                match_score INTEGER,
-                category TEXT NOT NULL DEFAULT '',
-                deadline TEXT NOT NULL DEFAULT '',
-                funding TEXT NOT NULL DEFAULT '',
-                ai_rationale TEXT NOT NULL DEFAULT '',
-                action_items TEXT NOT NULL DEFAULT '',
-                evaluated_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS ingest_queue (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                canonical_key TEXT UNIQUE NOT NULL,
-                link TEXT NOT NULL DEFAULT '',
-                title TEXT NOT NULL DEFAULT '',
-                source TEXT NOT NULL DEFAULT '',
-                payload_json TEXT NOT NULL,
-                status TEXT NOT NULL DEFAULT 'pending',
-                attempts INTEGER NOT NULL DEFAULT 0,
-                leased_by TEXT,
-                leased_at TEXT,
-                created_at TEXT NOT NULL
-            )
-            """
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_opportunities_archived ON opportunities (archived, status)"
-        )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_evaluations_key ON evaluations (canonical_key, evaluated_at)"
-        )
-        conn.commit()
-    finally:
-        conn.close()
+    migrate.apply_migrations(get_db_path(db_path))
 
 
 def _cell_str(val: Any) -> str:
@@ -197,7 +128,7 @@ def bootstrap_from_excel_if_empty(
     db_path: str | None = None,
 ) -> int:
     """Losslessly import active + Archive_Done_Applied rows if opportunities table is empty."""
-    target_db = db_path or config.PROCESSED_SQLITE_DB
+    target_db = get_db_path(db_path)
     target_excel = excel_path or config.OUTPUT_EXCEL_FILE
     init_store(target_db)
 
@@ -255,7 +186,7 @@ def upsert_opportunities(
     """Persist opportunities transactionally in SQLite WAL and append evaluation history."""
     if not rows:
         return 0
-    target_db = db_path or config.PROCESSED_SQLITE_DB
+    target_db = get_db_path(db_path)
     if bootstrap_excel:
         bootstrap_from_excel_if_empty(excel_path=bootstrap_excel, db_path=target_db)
 
@@ -377,7 +308,7 @@ def list_opportunities(
     db_path: str | None = None,
     bootstrap_excel: str | None = None,
 ) -> list[dict[str, Any]]:
-    target_db = db_path or config.PROCESSED_SQLITE_DB
+    target_db = get_db_path(db_path)
     if bootstrap_excel:
         bootstrap_from_excel_if_empty(excel_path=bootstrap_excel, db_path=target_db)
     conn = _connect(target_db)
@@ -395,44 +326,7 @@ def list_opportunities(
 
 
 def _collect_keys_from_db_row(row: dict[str, Any]) -> list[str]:
-    keys: list[str] = []
-    link = str(row.get("link") or "").strip()
-    title = str(row.get("title") or "").strip()
-    inst = str(row.get("institution") or "").strip()
-    source = str(row.get("web_source") or "").strip()
-    ckey = str(row.get("canonical_key") or "").strip()
-    for candidate in (ckey, link):
-        if candidate and candidate.lower() not in ("unspecified", "nan", "none", "n/a"):
-            keys.append(candidate)
-            if candidate.lower().startswith(("http://", "https://")):
-                keys.append(http_client.canonicalize_url(candidate))
-    if title and title.lower() not in ("unspecified", "nan", "none", "n/a"):
-        keys.append(title)
-        keys.append(f"catch_{title}")
-        if " at " in title:
-            spec, school_part = title.split(" at ", 1)
-            if inst:
-                keys.append(f"gss::{inst}::{spec.strip()}")
-            if school_part.strip():
-                keys.append(f"gss::{school_part.strip()}::{spec.strip()}")
-            if link:
-                keys.append(f"gss_{title}_{link}")
-        elif inst and "gradschoolshopper" in source.lower():
-            keys.append(f"gss::{inst}::{title}")
-        if ("hussain" in source.lower() or "italy" in source.lower() or "italy" in inst.lower()) and link:
-            if inst:
-                keys.append(f"Italy_Uni_{inst}_{link}")
-                if inst.lower().endswith(", italy"):
-                    keys.append(f"Italy_Uni_{inst[:-7].strip()}_{link}")
-            if " - " in title:
-                keys.append(f"Italy_Uni_{title.split(' - ', 1)[0].strip()}_{link}")
-    deduped: list[str] = []
-    seen: set[str] = set()
-    for k in keys:
-        if k and k not in seen:
-            seen.add(k)
-            deduped.append(k)
-    return deduped
+    return identity.collect_opportunity_keys(row)
 
 
 def update_opportunity_status(
@@ -448,7 +342,7 @@ def update_opportunity_status(
         raise ValueError(f"Unsupported status: {status}")
     normalized_status = raw_status.title()
 
-    target_db = db_path or config.PROCESSED_SQLITE_DB
+    target_db = get_db_path(db_path)
     if bootstrap_excel:
         bootstrap_from_excel_if_empty(excel_path=bootstrap_excel, db_path=target_db)
 
@@ -510,6 +404,9 @@ def update_opportunity_status(
     }
 
 
+mark_opportunity_status = update_opportunity_status
+
+
 def clean_store(
     remove_stale: bool = True,
     archive_done: bool = True,
@@ -518,7 +415,7 @@ def clean_store(
     db_path: str | None = None,
     bootstrap_excel: str | None = None,
 ) -> dict[str, int]:
-    target_db = db_path or config.PROCESSED_SQLITE_DB
+    target_db = get_db_path(db_path)
     if bootstrap_excel:
         bootstrap_from_excel_if_empty(excel_path=bootstrap_excel, db_path=target_db)
 
@@ -601,7 +498,7 @@ def project_to_excel(
     """Write SQLite canonical store to Excel projection (active sheet + Archive_Done_Applied)."""
     from . import exporter
 
-    target_db = db_path or config.PROCESSED_SQLITE_DB
+    target_db = get_db_path(db_path)
     target_excel = os.path.abspath(excel_path or config.OUTPUT_EXCEL_FILE)
     active_rows = list_opportunities(archived=False, db_path=target_db)
     archived_rows = list_opportunities(archived=True, db_path=target_db)
@@ -651,3 +548,296 @@ def project_to_excel(
                     os.remove(tmp_xlsx)
                 except OSError:
                     pass
+
+
+def _optional_float(val: Any) -> float | None:
+    if val is None:
+        return None
+    s = _cell_str(val)
+    if not s:
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def _optional_int(val: Any) -> int | None:
+    if val is None:
+        return None
+    s = _cell_str(val)
+    if not s:
+        return None
+    try:
+        return int(round(float(s)))
+    except ValueError:
+        return None
+
+
+def sync_sources(
+    portals_or_sources: dict[str, dict[str, Any]],
+    db_path: str | None = None,
+) -> int:
+    """Upsert source/portal registry metadata into the sources table."""
+    if not portals_or_sources:
+        return 0
+    target_db = get_db_path(db_path)
+    now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+    conn = _connect(target_db)
+    written = 0
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        for dict_key, raw_cfg in portals_or_sources.items():
+            if not isinstance(raw_cfg, dict):
+                continue
+            key = _cell_str(raw_cfg.get("key")) or _cell_str(dict_key)
+            if not key:
+                continue
+            name = _cell_str(raw_cfg.get("name")) or key
+            origin_type = _cell_str(raw_cfg.get("origin_type")) or "aggregator_portal"
+            mode = _cell_str(raw_cfg.get("mode")) or "wp_rest"
+            base_url = _cell_str(raw_cfg.get("base_url"))
+            enabled = 1 if raw_cfg.get("enabled", True) else 0
+            is_aggregator_host = 1 if raw_cfg.get("is_aggregator_host", False) else 0
+            overlap_rate = _optional_float(raw_cfg.get("overlap_rate"))
+            duplicate_of = _cell_str(raw_cfg.get("duplicate_of")) or None
+            unique_qualified_yield = _optional_int(raw_cfg.get("unique_qualified_yield"))
+            median_lag_days = _optional_float(raw_cfg.get("median_lag_days"))
+            notes = _cell_str(raw_cfg.get("notes"))
+
+            conn.execute(
+                """
+                INSERT INTO sources (
+                    key, name, origin_type, mode, base_url, enabled, is_aggregator_host,
+                    overlap_rate, duplicate_of, unique_qualified_yield, median_lag_days,
+                    notes, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    name = excluded.name,
+                    origin_type = excluded.origin_type,
+                    mode = excluded.mode,
+                    base_url = excluded.base_url,
+                    enabled = excluded.enabled,
+                    is_aggregator_host = excluded.is_aggregator_host,
+                    overlap_rate = COALESCE(excluded.overlap_rate, sources.overlap_rate),
+                    duplicate_of = COALESCE(excluded.duplicate_of, sources.duplicate_of),
+                    unique_qualified_yield = COALESCE(
+                        excluded.unique_qualified_yield, sources.unique_qualified_yield
+                    ),
+                    median_lag_days = COALESCE(excluded.median_lag_days, sources.median_lag_days),
+                    notes = CASE WHEN excluded.notes != '' THEN excluded.notes ELSE sources.notes END,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    key,
+                    name,
+                    origin_type,
+                    mode,
+                    base_url,
+                    enabled,
+                    is_aggregator_host,
+                    overlap_rate,
+                    duplicate_of,
+                    unique_qualified_yield,
+                    median_lag_days,
+                    notes,
+                    now_iso,
+                ),
+            )
+            written += 1
+        conn.commit()
+    finally:
+        conn.close()
+    return written
+
+
+def list_sources(db_path: str | None = None) -> list[dict[str, Any]]:
+    """Return all registered sources ordered by key."""
+    target_db = get_db_path(db_path)
+    conn = _connect(target_db)
+    try:
+        cur = conn.execute("SELECT * FROM sources ORDER BY key ASC")
+        return [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def record_source_observations(
+    observations: list[dict[str, Any]],
+    db_path: str | None = None,
+) -> int:
+    """Record per-source observations, inserting new rows and backfilling empty official_url/published_at."""
+    if not observations:
+        return 0
+    target_db = get_db_path(db_path)
+    now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+    conn = _connect(target_db)
+    written = 0
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        for obs in observations:
+            if not isinstance(obs, dict):
+                continue
+            source_key = _cell_str(obs.get("source_key"))
+            if not source_key:
+                continue
+            source_name = _cell_str(obs.get("source_name"))
+            source_url = _cell_str(obs.get("source_url"))
+            official_url = _cell_str(obs.get("official_url"))
+            link = _cell_str(obs.get("link"))
+            title = _cell_str(obs.get("title"))
+            institution = _cell_str(obs.get("institution"))
+            ckey = _cell_str(obs.get("canonical_key")) or canonical_key_for_row(
+                link or official_url or source_url,
+                title,
+                institution,
+            )
+            if not ckey or ckey == "nolink::::":
+                continue
+            if not source_url and link:
+                source_url = link
+            published_at = _cell_str(obs.get("published_at"))
+            observed_at = _cell_str(obs.get("observed_at")) or now_iso
+
+            existing = conn.execute(
+                """
+                SELECT id, source_name, source_url, official_url, published_at
+                FROM source_observations
+                WHERE canonical_key = ? AND source_key = ?
+                """,
+                (ckey, source_key),
+            ).fetchone()
+            if existing is None:
+                conn.execute(
+                    """
+                    INSERT INTO source_observations (
+                        canonical_key, source_key, source_name, source_url,
+                        official_url, published_at, observed_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ckey,
+                        source_key,
+                        source_name,
+                        source_url,
+                        official_url,
+                        published_at,
+                        observed_at,
+                    ),
+                )
+                written += 1
+            else:
+                new_official = existing["official_url"] or official_url
+                new_published = existing["published_at"] or published_at
+                new_source_name = existing["source_name"] or source_name
+                new_source_url = existing["source_url"] or source_url
+                if (
+                    new_official != existing["official_url"]
+                    or new_published != existing["published_at"]
+                    or new_source_name != existing["source_name"]
+                    or new_source_url != existing["source_url"]
+                ):
+                    conn.execute(
+                        """
+                        UPDATE source_observations
+                        SET official_url = ?, published_at = ?, source_name = ?, source_url = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            new_official,
+                            new_published,
+                            new_source_name,
+                            new_source_url,
+                            existing["id"],
+                        ),
+                    )
+                    written += 1
+        conn.commit()
+    finally:
+        conn.close()
+    return written
+
+
+def list_source_observations(db_path: str | None = None) -> list[dict[str, Any]]:
+    """Return all recorded source observations ordered by id."""
+    target_db = get_db_path(db_path)
+    conn = _connect(target_db)
+    try:
+        cur = conn.execute("SELECT * FROM source_observations ORDER BY id ASC")
+        return [dict(r) for r in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def enqueue_ingest_items(
+    items: list[dict[str, Any]],
+    db_path: str | None = None,
+) -> int:
+    """Enqueue pending items into ingest_queue, skipping processed/suppressed or existing keys."""
+    if not items:
+        return 0
+    return queue.enqueue_items(items, db_path=get_db_path(db_path))["enqueued"]
+
+
+def claim_ingest_batch(
+    worker_id: str,
+    limit: int = 20,
+    lease_ttl_s: float = 300.0,
+    db_path: str | None = None,
+) -> list[dict[str, Any]]:
+    """Atomically claim up to limit pending or expired-lease items from ingest_queue."""
+    return queue.claim_batch(
+        worker_id=worker_id,
+        limit=limit,
+        lease_seconds=lease_ttl_s,
+        db_path=get_db_path(db_path),
+    )
+
+
+def heartbeat_ingest_lease(
+    item_hashes: list[str],
+    worker_id: str,
+    lease_seconds: float | int = 300,
+    db_path: str | None = None,
+) -> int:
+    """Extend active lease expiration for claimed ingest_queue items."""
+    return queue.heartbeat_lease(
+        item_hashes=item_hashes,
+        worker_id=worker_id,
+        lease_seconds=lease_seconds,
+        db_path=get_db_path(db_path),
+    )
+
+
+def ack_ingest_items(
+    canonical_keys: list[str],
+    db_path: str | None = None,
+) -> int:
+    """Mark claimed ingest_queue rows as acked and clear their lease."""
+    return queue.ack_items(
+        item_hashes=canonical_keys,
+        status="acked",
+        db_path=get_db_path(db_path),
+        record_processed=False,
+    )
+
+
+def fail_ingest_item(
+    canonical_key: str,
+    error: str = "",
+    max_attempts: int = 3,
+    db_path: str | None = None,
+) -> str:
+    """Mark a failed leased item as dead once attempts >= max_attempts, else requeue as pending."""
+    return queue.fail_item(
+        item_hash=canonical_key,
+        error=error,
+        requeue=True,
+        max_attempts=max_attempts,
+        db_path=get_db_path(db_path),
+    )
+
+
+def ingest_queue_stats(db_path: str | None = None) -> dict[str, int]:
+    """Return {status: count} breakdown across ingest_queue."""
+    return queue.queue_stats(db_path=get_db_path(db_path))
