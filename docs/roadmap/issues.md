@@ -4,13 +4,13 @@
 > ([`docs/plans/2026-11-03-scholarships-hunter-master-implementation-plan.md`](../plans/2026-11-03-scholarships-hunter-master-implementation-plan.md)).
 > This file tracks the in-repo issue checklist in git (`gh` CLI is not present in the local environment to sync GitHub Issues remotely).
 
-**32 issues** · 6 milestones · labels: `area/*`, `phase/*`, `experimental`, `needs-decision` · **Offline verification:** `200 passed` across `tests/` (including `tests/test_epic_a_platform.py` and `tests/test_epic_b_sources.py`).
+**32 issues** · 6 milestones · labels: `area/*`, `phase/*`, `experimental`, `needs-decision` · **Offline verification:** `218` tests across 8 suites in `tests/` (including `tests/test_phase0_foundation.py`, `tests/test_epic_a_platform.py`, and `tests/test_epic_b_sources.py`) + `ruff check .` (`0` errors).
 
 ## At a glance
 
 | Phase | Epic | Task keys |
 | :-- | :-- | :--- |
-| Phase 0 — Foundations and measurement | [#5](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/5) | [0.1](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/7) · [0.2](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/8) · [E2](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/25) · [E3 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/26) · [#31](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/31) · [#32 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/32) |
+| Phase 0 — Foundations and measurement | [#5 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/5) | [0.1 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/7) · [0.2 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/8) · [E2 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/25) · [E3 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/26) · [#31](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/31) · [#32 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/32) |
 | Phase 1 — Data platform | [#1 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/1) | [A1 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/9) · [A2 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/10) · [A3 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/11) · [A4 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/12) · [A5 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/13) · [E1 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/24) |
 | Phase 2 — Source consolidation | [#2 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/2) | [B1 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/14) · [B2 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/15) · [B3 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/16) |
 | Phase 3 — System-1 decision tier and model tiering | [#3](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/3) | [C1](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/17) · [C2](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/18) · [C3](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/19) · [C4](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/20) |
@@ -21,17 +21,17 @@
 
 ## Phase 0 — Foundations and measurement
 
-- [ ] **#5** Epic E — Performance and structure: honest runs, real locks, small modules *(PID-checked file locks in `queue_store.py`, truthful exits `#26`, and desktop UI `#32` landed; remaining: `0.1`, `0.2`, `E2`)*  
+- [x] **#5** Epic E — Performance and structure: honest runs, real locks, small modules *(complete; `0.1`, `0.2`, `E1`, `E2`, `E3`, and `#32` all landed; Phases 0, 1, and 2 complete, while Phases 3, 4, and 5 remain open under `#31`)*  
       `area/perf`, `phase/0`
-- [ ] **#7** 0.1: Bootstrap reproducible environment, lint, and CI *(7 offline pytest suites in `tests/` passing `200` tests and `requirements.txt` landed; remaining: `pyproject.toml`, `uv.lock`, `ruff`, and GitHub Actions CI)*  
+- [x] **#7** 0.1: Bootstrap reproducible environment, lint, and CI *(done: `pyproject.toml`, `uv.lock` tracked via `!uv.lock` in `.gitignore`, `[tool.ruff.lint]` passing `ruff check .` with 0 errors, `.github/workflows/ci.yml` running `uv sync --frozen --dev --python 3.12`, `ruff check .`, and `pytest -q` across the offline test suites in `tests/` including `tests/test_phase0_foundation.py`)*  
       `area/infra`, `phase/0`
-- [ ] **#8** 0.2: Instrument a baseline: per-stage timings, LLM calls, tokens, Excel IO, source yield  
+- [x] **#8** 0.2: Instrument a baseline: per-stage timings, LLM calls, tokens, Excel IO, source yield *(done: `src/telemetry.py` JSONL `RunRecorder` in `data/telemetry/runs.jsonl`, Groq/Gemini/Ollama call & token instrumentation in `src/core/matcher.py`, Excel projection IO timing in `src/store/export_excel.py`, per-source yield & stage timings, and published live baseline report at [`docs/reports/phase-0-baseline-report.md`](../reports/phase-0-baseline-report.md) measuring `967` opportunities, `3,312` evaluations, SQLite read/migration check `771.82 ms`, temp Excel projection `2295.28 ms` / `186,903` bytes, temp Parquet lake build `711.76 ms`, and DuckDB `mart_source_funnel` query `667.42 ms`)*  
       `area/perf`, `phase/0`
-- [ ] **#25** E2: Split the monolith into pipeline stages with a single CLI  
+- [x] **#25** E2: Split the monolith into pipeline stages with a single CLI *(done: `src/pipeline/` modules `ingest.py`, `hydrate.py`, `evaluate.py`, `persist.py`, `export.py` and unified `src/cli.py` supporting `python -m src.cli <ingest|evaluate|export|run-all|clean|analytics|sources|baseline|desktop>`, with `src/main.py`, `run_all.py`, and `src/utils/daily_runner.py` delegating to the modular pipeline & telemetry recorder while keeping `HunterMenu.bat`, `HunterApp.bat`, and `RunDaily.bat` working)*  
       `area/perf`, `phase/0`
 - [x] **#26** E3: Make the run summary and exit status truthful per source *(done in `run_all.py` and `src/utils/daily_runner.py`)*  
       `area/perf`, `phase/0`
-- [ ] **#31** Roadmap: SQLite WAL → DuckDB platform, source consolidation, System-1 tiering, assistants, and prediction research *(tracking issue mirrored by this file; Phases 1–2 complete, Phases 0/3/4/5 open)*  
+- [ ] **#31** Roadmap: SQLite WAL → DuckDB platform, source consolidation, System-1 tiering, assistants, and prediction research *(tracking issue mirrored by this file; Phases 0, 1, and 2 complete; Phases 3, 4, and 5 remain open)*  
       `area/data`, `area/infra`, `phase/0`
 - [x] **#32** Desktop GUI & HTTP preview (`src/desktop/`): pywebview + token-hardened loopback UI backed by `src/store/` & `store.py` — see [desktop-api.md](../design/desktop-api.md)  
       `area/infra`, `phase/0`

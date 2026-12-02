@@ -60,15 +60,20 @@ Sitemap / RSS DAAD, EURAXESS)                                          Stealth B
 ### 3. Canonical Store, Analytics Lake, Lifecycle & Desktop UI
 - **SQLite WAL Canonical Store (`src/store/`, `src/core/store.py`):** `src/store/schema.sql` and `src/store/migrate.py` manage 11 versioned tables in `data/processed_history.db` (`schema_migrations`, `opportunities`, `evaluations`, `ingest_queue`, `processed_hashes`, `suppressed_hashes`, `sources`, `source_observations`, `raw_documents`, `profiles`, `applications`). `src/store/identity.py` unifies URL/title alias deduplication (`[GS]`/`[GSS]`/`[HS]`/`[CS]`/`[CTS]`/`[OG]`), `src/store/import_excel.py` provides idempotent multi-sheet `.xlsx`/CSV import with `--dry-run` and `legacy_import` evaluations, and `src/store/writer.py` + `src/store/export_excel.py` project `scholarships_tracker.xlsx` strictly from SQLite (with `scholarships_tracker.xlsx.lock` and `data/pending_exports.csv` fallback when Excel is open).
 - **Parquet Lake & DuckDB Analytical Marts (`src/analytics/`):** `python -m src.analytics build` exports canonical SQLite tables to `data/lake/*.parquet`, and DuckDB SQL marts (`mart_source_funnel`, `mart_score_distribution`, `mart_deadline_calendar`, `mart_dup_rate`) query the lake directly with no Excel in the loop.
+- **Modular Pipeline, Unified CLI & Telemetry (`src/pipeline/`, `src/cli.py`, `src/telemetry.py`):** Stages are split into `src/pipeline/` (`ingest.py`, `hydrate.py`, `evaluate.py`, `persist.py`, `export.py`) behind `python -m src.cli` (`ingest`, `evaluate`, `export`, `run-all`, `clean`, `analytics`, `sources`, `baseline`, `desktop`), while `src/main.py`, `run_all.py`, and `src/utils/daily_runner.py` delegate to the modular pipeline and `RunRecorder` (`data/telemetry/runs.jsonl`, tracking per-stage ms, Groq/Gemini/Ollama call & token usage, Excel IO timings, and per-source yield).
 - **Suppression & Archiving (`src/utils/clean_excel.py`):** Deletes expired deadlines and low-fit (`Red`, `< 50`) rows from SQLite, moves `Done`/`Applied`/`Completed`/`Submitted` rows to `Archive_Done_Applied`, records suppressed keys in `suppressed_hashes`, and re-projects Excel via `src/store/export_excel.py`.
 - **Desktop Application (`python -m src.desktop` / `HunterApp.bat`):** pywebview desktop window (and `--serve` browser preview) for inspecting SQLite-backed opportunities, marking rows `Active`/`Applied`/`Done`, running scrapers, harvesting seed/roundup URLs, running `source_provenance` and `upstream_backfill` tasks, cleaning the tracker, checking API keys, and configuring Windows Task Scheduler daily sweeps (`RunDaily.bat`).
+
+### 4. Reproducible Environment, Lint & CI
+- **Packaging & Lockfile (`pyproject.toml`, `uv.lock`):** Managed via `uv` (`uv.lock` is tracked in git via `!uv.lock` in `.gitignore`) with `[tool.ruff.lint]` (`select = ["E", "F"]`, `ignore = ["E402", "E501"]`) and `[tool.pytest.ini_options]`.
+- **Continuous Integration (`.github/workflows/ci.yml`):** Runs `uv sync --frozen --dev --python 3.12`, `ruff check .`, and `pytest -q` across the offline test suite (`tests/`).
 
 ---
 
 ## Quickstart Guide
 
 ### 1. Prerequisites & Clone
-- **Python 3.12+** (`uv` or `pip`)
+- **Python 3.11+** (`requires-python = ">=3.11"` in `pyproject.toml`; CI uses Python `3.12` via `uv`)
 - Node.js (optional, only required for legacy inline JS fallback in `catchthatscholarship.py` if `DATA_URL` is absent)
 
 ```bash
@@ -78,11 +83,10 @@ cd ScholarshipsHunter
 
 ### 2. Set Up Virtual Environment & Dependencies
 
-Using `uv`:
+Using `uv` (recommended — uses `pyproject.toml` and `uv.lock`):
 ```powershell
-uv venv .venv
+uv sync --frozen --dev --python 3.12
 .venv\Scripts\Activate.ps1
-uv pip install -r requirements.txt
 playwright install chromium
 ```
 
@@ -159,7 +163,7 @@ Double-click `HunterMenu.bat` (or run it in a terminal) to open the menu:
 [17] Exit
 ```
 
-### Option C: Automated Daily Sweep & Targeted CLI Runs
+### Option C: Automated Daily Sweep, Unified CLI & Targeted Runs
 Run the full 3-step daily pipeline (`run_all.py` -> `deep_evaluator.py --auto --all-sources --limit 100` -> `clean_excel.py --auto`) via `RunDaily.bat` or Python directly:
 ```bash
 RunDaily.bat
@@ -167,8 +171,17 @@ python src/utils/daily_runner.py --force
 ```
 `daily_runner.py` enforces a date-gate (`data/last_daily_run.txt`) so repeated runs on the same day exit cleanly unless `--force` is passed.
 
-Targeted CLI commands:
+Unified modular CLI (`python -m src.cli`) backed by `src/pipeline/` (`ingest.py`, `hydrate.py`, `evaluate.py`, `persist.py`, `export.py`) and `src/telemetry.py` (`data/telemetry/runs.jsonl`), while `src/main.py`, `run_all.py`, `HunterMenu.bat`, `HunterApp.bat`, and `RunDaily.bat` remain compatible:
 ```bash
+# Unified CLI (Phase 0 / Epic E)
+python -m src.cli run-all
+python -m src.cli ingest --sources all
+python -m src.cli evaluate --mode backlog --limit 0
+python -m src.cli export --lake
+python -m src.cli clean --auto
+python -m src.cli baseline --output docs/reports/phase-0-baseline-report.md
+
+# Compatibility & direct scraper invocations
 python run_all.py
 python src/scrapers/portal_feeds.py --portal all --pages 2 --include-seeds
 python src/scrapers/portal_feeds.py --seed-url https://brightscholarship.com/top-10-scholarships-in-france/
@@ -192,6 +205,12 @@ python -m src.sources list
 python -m src.sources provenance --output docs/reports/epic-b-provenance-report.md
 python -m src.sources prune
 python -m src.sources backfill --source all --limit 25 --enqueue
+```
+
+#### Development Verification (CI & Local)
+```bash
+ruff check .
+pytest -q
 ```
 
 ---
@@ -234,6 +253,7 @@ Evaluated opportunities are projected to `scholarships_tracker.xlsx` with condit
 - [Desktop API Contract](docs/design/desktop-api.md)
 - [Master Implementation Plan](docs/plans/2026-11-03-scholarships-hunter-master-implementation-plan.md)
 - [Roadmap & Issue Index](docs/roadmap/issues.md)
+- [Phase 0 Baseline Telemetry Report](docs/reports/phase-0-baseline-report.md)
 - [Epic B Source Provenance Report](docs/reports/epic-b-provenance-report.md)
 - [Workspace Guidelines & Privacy Invariants](GEMINI.md)
 - [Source Package Overview](src/README.md)
