@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "count": 300,
+  "sha256": "bec457f4bb45839139eec95a0b775644462fb5fd81d6b3db10150a637bff83a9",
+  "created_at": "2026-12-02T14:20:19.264907+00:00",
+  "gold_file": "gold_v1.jsonl",
+  "strata": {
+    "by_category": {
+      "Green": 117,
+      "Red": 63,
+      "Yellow": 120
+    },
+    "by_source": {
+      "Bright Scholarship": 17,
+      "Bright Scholarship (WhatsApp)": 8,
+      "Catch That Scholarship": 38,
+      "EuroMag Opportunities": 18,
+      "Fully Scholarships": 2,
+      "Fully Scholarships (WhatsApp)": 6,
+      "Global Gleaning": 4,
+      "GradSchoolShopper": 28,
+      "Hussain Silat (Italy Universities)": 4,
+      "MastersPortal": 8,
+      "Opportunities Corners": 16,
+      "OpportunityGenie": 95,
+      "Premium Essay Writers": 22,
+      "ProFellow": 10,
+      "Scholarships Corner": 7,
+      "Scholarships Corner (WhatsApp)": 5,
+      "WeMakeScholars": 2,
+      "World Scholarship Opportunities": 1,
+      "World Scholarship Opportunities (WhatsApp)": 9
+    }
+  }
+}
