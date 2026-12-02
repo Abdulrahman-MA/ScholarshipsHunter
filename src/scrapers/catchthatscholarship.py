@@ -114,9 +114,9 @@ def _score_item(
     country: str,
     coverage: str = "",
 ) -> tuple[int, str, str]:
-    norm_levels = [str(l).strip().lower() for l in (levels or [])]
+    norm_levels = [str(lvl).strip().lower() for lvl in (levels or [])]
     norm_fields = [str(f).strip().lower() for f in (fields or [])]
-    has_master_or_other = any(l in norm_levels for l in ("master", "other", "all"))
+    has_master_or_other = any(lvl in norm_levels for lvl in ("master", "other", "all"))
     is_direct_entry_phd = ("phd" in norm_levels) and _is_us_or_canada(country)
     is_phd_only = ("phd" in norm_levels) and not has_master_or_other
 
@@ -237,13 +237,13 @@ def run() -> int:
     for item in db:
         fields = [str(f).strip().lower() for f in (item.get("fields", []) or [])]
         coverage = str(item.get("coverage", "") or "").strip().lower()
-        levels = [str(l).strip().lower() for l in item.get("levels", [])]
+        levels = [str(lvl).strip().lower() for lvl in item.get("levels", [])]
 
         stem_match = any(f in fields for f in ("science", "engineering", "it"))
         all_fields_funded = ("*" in fields) and (coverage in ("full", "stipend") or not coverage)
         if not stem_match and not all_fields_funded:
             continue
-        if not any(l in levels for l in ("master", "phd", "other", "all")):
+        if not any(lvl in levels for lvl in ("master", "phd", "other", "all")):
             continue
         if not _is_egypt_eligible(item):
             continue

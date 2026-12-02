@@ -136,11 +136,17 @@ def test_set_daily_runs_schtasks_and_surfaces_failure(monkeypatch):
     monkeypatch.setattr(runner, "daily_schedule", lambda force=False: {"task_name": "\\Hunter", "time": "07:00",
                                                                      "enabled": True, "next_run": None})
     calls = []
-    ok = lambda cmd, **kw: calls.append(cmd) or types.SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+    def ok(cmd, **kw):
+        calls.append(cmd)
+        return types.SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
     runner.set_daily(False, None, run=ok)
     assert calls == [["schtasks", "/Change", "/TN", "\\Hunter", "/DISABLE"]]
 
-    bad = lambda cmd, **kw: types.SimpleNamespace(returncode=1, stdout=b"", stderr=b"ERROR: Access is denied.")
+    def bad(cmd, **kw):
+        return types.SimpleNamespace(returncode=1, stdout=b"", stderr=b"ERROR: Access is denied.")
+
     with pytest.raises(RuntimeError, match="Access is denied"):
         runner.set_daily(True, "08:00", run=bad)
     with pytest.raises(ValueError):

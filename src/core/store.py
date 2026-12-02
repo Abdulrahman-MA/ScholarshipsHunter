@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 import os
 import sqlite3
 from typing import Any
@@ -10,7 +9,6 @@ import pandas as pd
 
 from . import config
 from . import dates
-from . import http_client
 from . import queue_store
 from ..store import identity
 from ..store import migrate

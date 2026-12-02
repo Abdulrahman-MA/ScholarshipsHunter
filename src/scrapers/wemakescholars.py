@@ -72,10 +72,10 @@ def _sweep_search_pages_http(cat: str, pages: int) -> tuple[list[str], int]:
                 continue
             page_links = _extract_scholarship_links_from_html(html_str, final_url)
             print(f"    Found {len(page_links)} scholarship links on page {current_page}.")
-            for l in page_links:
-                if l not in seen:
-                    seen.add(l)
-                    all_links.append(l)
+            for link in page_links:
+                if link not in seen:
+                    seen.add(link)
+                    all_links.append(link)
         except Exception as exc:
             print(f"    [!] HTTP fetch note on page {current_page}: {exc}")
             failed_pages += 1
@@ -146,10 +146,10 @@ def _sweep_search_pages_playwright(cat: str, pages: int) -> tuple[list[str], int
                 if nav_failed and not page_links:
                     failed_pages += 1
                 print(f"    Found {len(page_links)} scholarship links on page {current_page}.")
-                for l in page_links:
-                    if l not in seen:
-                        seen.add(l)
-                        all_links.append(l)
+                for link in page_links:
+                    if link not in seen:
+                        seen.add(link)
+                        all_links.append(link)
         finally:
             if page is not None:
                 try:

@@ -14,7 +14,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.desktop import tracker
-from src.desktop.bridge import Api, _safe, mask_key
+from src.desktop.bridge import _safe, mask_key
 from src.desktop.runner import TASKS, guess_level, validate_args
 
 TODAY = dt.date(2026, 11, 4)
