@@ -13,3 +13,4 @@ pywebview>=5.0
 pytest>=8.0.0
 duckdb>=1.0.0
 pyarrow>=15.0.0
+pyyaml>=6.0

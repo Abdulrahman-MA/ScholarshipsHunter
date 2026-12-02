@@ -19,6 +19,7 @@ dependencies = [
     "pywebview>=5.0",
     "duckdb>=1.0.0",
     "pyarrow>=15.0.0",
+    "pyyaml>=6.0",
 ]
 
 [dependency-groups]
