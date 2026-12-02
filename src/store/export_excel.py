@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import time
 
 if not __package__:
     _STORE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -15,6 +16,7 @@ if not __package__:
     if _REPO_ROOT not in sys.path:
         sys.path.insert(0, _REPO_ROOT)
 
+from src import telemetry
 from src.core import config
 from src.core import store as core_store
 
@@ -24,7 +26,18 @@ def export_projection(
     db_path: str | None = None,
 ) -> bool:
     """Project the SQLite canonical store to a synchronized read-only Excel workbook."""
-    return core_store.project_to_excel(excel_path=excel_path, db_path=db_path)
+    t0 = time.perf_counter()
+    ok = False
+    try:
+        ok = bool(core_store.project_to_excel(excel_path=excel_path, db_path=db_path))
+        return ok
+    finally:
+        telemetry.record_excel_io(
+            duration_ms=(time.perf_counter() - t0) * 1000.0,
+            rows=0,
+            ok=ok,
+            excel_path=str(excel_path or ""),
+        )
 
 
 def build_parser() -> argparse.ArgumentParser:

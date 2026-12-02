@@ -12,6 +12,14 @@ from pydantic import BaseModel, Field, model_validator
 from . import config
 from . import dates
 
+if __package__ and __package__.startswith("src."):
+    from .. import telemetry
+else:
+    try:
+        from src import telemetry
+    except ImportError:
+        import telemetry
+
 try:
     from groq import Groq
 
@@ -256,6 +264,22 @@ def evaluate_opportunity(
     return None, "No API keys configured."
 
 
+def _safe_int(val: object) -> int:
+    if val is None or isinstance(val, bool):
+        return 0
+    if isinstance(val, (int, float)):
+        try:
+            return max(0, int(val))
+        except (TypeError, ValueError):
+            return 0
+    if isinstance(val, str):
+        try:
+            return max(0, int(float(val.strip())))
+        except (TypeError, ValueError):
+            return 0
+    return 0
+
+
 def evaluate_with_ollama(
     message_text: str, max_retries: int = 2
 ) -> Tuple[Optional[OpportunityExtraction], Optional[str]]:
@@ -281,16 +305,42 @@ def evaluate_with_ollama(
 
     last_error = ""
     for _ in range(max_retries):
+        t0 = time.perf_counter()
+        prompt_tokens = 0
+        completion_tokens = 0
         try:
             with urllib.request.urlopen(req, timeout=40) as response:
                 result = json.loads(response.read().decode("utf-8", errors="replace"))
+                if isinstance(result, dict):
+                    prompt_tokens = _safe_int(result.get("prompt_eval_count"))
+                    completion_tokens = _safe_int(result.get("eval_count"))
                 raw_content = ((result.get("message") or {}).get("content")) if isinstance(result, dict) else ""
                 content = _strip_json_fences(raw_content)
                 if not content:
                     raise ValueError("Empty response content from Ollama")
-                return OpportunityExtraction.model_validate_json(content), None
+                extracted = OpportunityExtraction.model_validate_json(content)
+                telemetry.record_llm_call(
+                    provider="ollama",
+                    model=model_name,
+                    duration_ms=(time.perf_counter() - t0) * 1000.0,
+                    ok=True,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    total_tokens=prompt_tokens + completion_tokens,
+                )
+                return extracted, None
         except Exception as e:
             last_error = str(e)
+            telemetry.record_llm_call(
+                provider="ollama",
+                model=model_name,
+                duration_ms=(time.perf_counter() - t0) * 1000.0,
+                ok=False,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_tokens=prompt_tokens + completion_tokens,
+                error=last_error,
+            )
             if "10061" in last_error or "refused" in last_error:
                 return None, "Ollama connection refused. Is Ollama running?"
             time.sleep(2)
@@ -311,20 +361,50 @@ def evaluate_with_groq(
 
     last_error = ""
     for _ in range(max_retries):
+        t0 = time.perf_counter()
+        prompt_tokens = 0
+        completion_tokens = 0
+        total_tokens = 0
         try:
             completion = client.chat.completions.create(
                 model=model_name,
                 messages=[{"role": "user", "content": prompt}],
                 response_format={"type": "json_object"},
             )
+            usage = getattr(completion, "usage", None)
+            prompt_tokens = _safe_int(getattr(usage, "prompt_tokens", 0) or 0)
+            completion_tokens = _safe_int(getattr(usage, "completion_tokens", 0) or 0)
+            total_tokens = _safe_int(getattr(usage, "total_tokens", 0) or 0) or (
+                prompt_tokens + completion_tokens
+            )
             raw_content = completion.choices[0].message.content if completion.choices else None
             content = _strip_json_fences(raw_content)
             if not content:
                 raise ValueError("Empty response content from Groq")
 
-            return OpportunityExtraction.model_validate_json(content), None
+            extracted = OpportunityExtraction.model_validate_json(content)
+            telemetry.record_llm_call(
+                provider="groq",
+                model=model_name,
+                duration_ms=(time.perf_counter() - t0) * 1000.0,
+                ok=True,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_tokens=total_tokens,
+            )
+            return extracted, None
         except Exception as e:
             last_error = str(e)
+            telemetry.record_llm_call(
+                provider="groq",
+                model=model_name,
+                duration_ms=(time.perf_counter() - t0) * 1000.0,
+                ok=False,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_tokens=total_tokens,
+                error=last_error,
+            )
             if _is_rate_limit_error(last_error) or _is_auth_or_model_error(last_error):
                 return None, last_error
             time.sleep(2)
@@ -361,6 +441,10 @@ def evaluate_with_gemini(
 
     for model_name in candidate_models:
         for attempt in range(max_retries):
+            t0 = time.perf_counter()
+            prompt_tokens = 0
+            completion_tokens = 0
+            total_tokens = 0
             try:
                 response = client.models.generate_content(
                     model=model_name,
@@ -370,12 +454,38 @@ def evaluate_with_gemini(
                         "response_schema": OpportunityExtraction,
                     },
                 )
+                usage_meta = getattr(response, "usage_metadata", None)
+                prompt_tokens = _safe_int(getattr(usage_meta, "prompt_token_count", 0) or 0)
+                completion_tokens = _safe_int(getattr(usage_meta, "candidates_token_count", 0) or 0)
+                total_tokens = _safe_int(getattr(usage_meta, "total_token_count", 0) or 0) or (
+                    prompt_tokens + completion_tokens
+                )
                 raw_text = _strip_json_fences(getattr(response, "text", None))
                 if not raw_text:
                     raise ValueError(f"Empty response text from Gemini model {model_name}")
-                return OpportunityExtraction.model_validate_json(raw_text), None
+                extracted = OpportunityExtraction.model_validate_json(raw_text)
+                telemetry.record_llm_call(
+                    provider="gemini",
+                    model=model_name,
+                    duration_ms=(time.perf_counter() - t0) * 1000.0,
+                    ok=True,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    total_tokens=total_tokens,
+                )
+                return extracted, None
             except Exception as e:
                 last_error = str(e)
+                telemetry.record_llm_call(
+                    provider="gemini",
+                    model=model_name,
+                    duration_ms=(time.perf_counter() - t0) * 1000.0,
+                    ok=False,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    total_tokens=total_tokens,
+                    error=last_error,
+                )
                 low = last_error.lower()
                 if "401" in low or "403" in low or "api_key_invalid" in low or "api key not valid" in low:
                     return None, last_error
