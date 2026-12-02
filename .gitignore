@@ -26,10 +26,13 @@ data/*.db*
 data/*.bak
 data/*.lock
 *.lock
+!uv.lock
 
 # Temporary Runtime Queues & Backups
 data/reports/
 data/lake/
+data/telemetry/
+data/telemetry.jsonl
 data/dead_letter_queue.jsonl
 data/scraped_backlog.json
 data/pending_exports.csv
