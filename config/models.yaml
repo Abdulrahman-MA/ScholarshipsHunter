@@ -1,0 +1,113 @@
+version: 1
+
+thresholds:
+  reject_max_prob: 0.25
+  accept_min_prob: 0.70
+  uncertainty_band: [0.25, 0.70]
+  false_negative_budget: 0.02
+  temperature: 1.15
+  escalate_score_band: [45, 78]
+
+decision_tier:
+  - name: laya_local
+    backend: laya_http
+    model: laya
+    endpoint_env: LAYA_API_URL
+    default_endpoint: http://localhost:11434/api/chat
+    api_key_env: ""
+    timeout_s: 8.0
+    cost_per_1k_tokens: 0.0
+    enabled: true
+  - name: kev_local
+    backend: systemone_http
+    model: kev-4b
+    endpoint_env: KEV_API_URL
+    default_endpoint: http://localhost:8000/v1/systemone
+    api_key_env: ""
+    timeout_s: 10.0
+    cost_per_1k_tokens: 0.0
+    enabled: false
+  - name: jev_api
+    backend: systemone_http
+    model: typesafe/jev-1.13
+    endpoint_env: JEV_API_URL
+    default_endpoint: https://api.typesafe.ai/v1/systemone
+    api_key_env: TYPESAFE_API_KEY
+    timeout_s: 10.0
+    cost_per_1k_tokens: 0.0002
+    enabled: true
+  - name: calibrated_heuristic
+    backend: local_calibrated
+    model: heuristic-v1
+    endpoint_env: ""
+    default_endpoint: ""
+    api_key_env: ""
+    timeout_s: 1.0
+    cost_per_1k_tokens: 0.0
+    enabled: true
+
+generative_tier:
+  fast_extractors:
+    - name: groq_fast
+      provider: groq
+      model: llama-3.1-8b-instant
+      api_key_env: GROQ_API_KEY
+      cost_per_1k_prompt: 0.00005
+      cost_per_1k_completion: 0.00008
+      enabled: true
+    - name: gemini_flash
+      provider: gemini
+      models:
+        - gemini-2.5-flash
+        - gemini-2.0-flash
+      api_key_env: GEMINI_API_KEY
+      cost_per_1k_prompt: 0.00010
+      cost_per_1k_completion: 0.00040
+      enabled: true
+
+  strong_extractors:
+    - name: groq_120b
+      provider: groq
+      model: openai/gpt-oss-120b
+      api_key_env: GROQ_API_KEY
+      cost_per_1k_prompt: 0.00059
+      cost_per_1k_completion: 0.00079
+      enabled: true
+    - name: gemini_fallback
+      provider: gemini
+      models:
+        - gemini-2.5-flash
+        - gemini-2.0-flash
+        - gemini-3-flash-preview
+      api_key_env: GEMINI_API_KEY
+      cost_per_1k_prompt: 0.00015
+      cost_per_1k_completion: 0.00060
+      enabled: true
+    - name: ollama_local
+      provider: ollama
+      model: llama3.1
+      endpoint_env: OLLAMA_API_URL
+      default_endpoint: http://localhost:11434/api/chat
+      cost_per_1k_prompt: 0.0
+      cost_per_1k_completion: 0.0
+      enabled: false
+
+routing:
+  backlog_eval:
+    use_decision_gate: true
+    second_opinion_on_uncertainty: false
+    fast_tier: fast_extractors
+    strong_tier: strong_extractors
+    allow_ollama: true
+  deep_eval:
+    use_decision_gate: true
+    second_opinion_on_uncertainty: true
+    fast_tier: fast_extractors
+    strong_tier: strong_extractors
+    allow_ollama: false
+  manual_url:
+    use_decision_gate: false
+    second_opinion_on_uncertainty: false
+    fast_tier: strong_extractors
+    strong_tier: strong_extractors
+    allow_ollama: true
