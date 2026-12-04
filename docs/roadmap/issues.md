@@ -4,7 +4,7 @@
 > ([`docs/plans/2026-11-03-scholarships-hunter-master-implementation-plan.md`](../plans/2026-11-03-scholarships-hunter-master-implementation-plan.md)).
 > This file tracks the in-repo issue checklist in git (`gh` CLI is not present in the local environment to sync GitHub Issues remotely).
 
-**32 issues** · 6 milestones · labels: `area/*`, `phase/*`, `experimental`, `needs-decision` · **Offline verification:** `235` tests across `9` suites in `tests/` (including `tests/test_phase0_foundation.py`, `tests/test_epic_a_platform.py`, `tests/test_epic_b_sources.py`, and `tests/test_epic_c_ai_tiering.py`) + `ruff check .` (`0` errors).
+**32 issues** · 6 milestones · labels: `area/*`, `phase/*`, `experimental`, `needs-decision` · **Offline verification:** `257` tests across `10` suites in `tests/` (including `tests/test_phase0_foundation.py`, `tests/test_epic_a_platform.py`, `tests/test_epic_b_sources.py`, `tests/test_epic_c_ai_tiering.py`, and `tests/test_epic_d_assistants.py`) + `ruff check .` (`0` errors).
 
 ## At a glance
 
@@ -14,24 +14,24 @@
 | Phase 1 — Data platform | [#1 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/1) | [A1 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/9) · [A2 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/10) · [A3 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/11) · [A4 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/12) · [A5 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/13) · [E1 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/24) |
 | Phase 2 — Source consolidation | [#2 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/2) | [B1 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/14) · [B2 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/15) · [B3 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/16) |
 | Phase 3 — System-1 decision tier and model tiering | [#3 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/3) | [C1 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/17) · [C2 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/18) · [C3 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/19) · [C4 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/20) |
-| Phase 4 — Embeddings and assistants | [#4](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/4) | [D1](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/21) · [D2](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/22) · [D3](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/23) |
+| Phase 4 — Embeddings and assistants | [#4 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/4) | [D1 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/21) · [D2 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/22) · [D3 ✓](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/23) |
 | Phase 5 — Statistics and prediction (experimental) | [#6](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/6) | [F1](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/27) · [F2](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/28) · [F3](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/29) · [F4](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/30) |
 
 ---
 
 ## Phase 0 — Foundations and measurement
 
-- [x] **#5** Epic E — Performance and structure: honest runs, real locks, small modules *(complete; `0.1`, `0.2`, `E1`, `E2`, `E3`, and `#32` all landed; Phases 0, 1, 2, and 3 complete, while Phases 4 and 5 remain open under `#31`)*  
+- [x] **#5** Epic E — Performance and structure: honest runs, real locks, small modules *(complete; `0.1`, `0.2`, `E1`, `E2`, `E3`, and `#32` all landed; Phases 0, 1, 2, 3, and 4 complete, while Phase 5 remains open under `#31`)*  
       `area/perf`, `phase/0`
 - [x] **#7** 0.1: Bootstrap reproducible environment, lint, and CI *(done: `pyproject.toml`, `uv.lock` tracked via `!uv.lock` in `.gitignore`, `[tool.ruff.lint]` passing `ruff check .` with 0 errors, `.github/workflows/ci.yml` running `uv sync --frozen --dev --python 3.12`, `ruff check .`, and `pytest -q` across the offline test suites in `tests/` including `tests/test_phase0_foundation.py`)*  
       `area/infra`, `phase/0`
 - [x] **#8** 0.2: Instrument a baseline: per-stage timings, LLM calls, tokens, Excel IO, source yield *(done: `src/telemetry.py` JSONL `RunRecorder` in `data/telemetry/runs.jsonl`, Groq/Gemini/Ollama call & token instrumentation in `src/core/matcher.py`, Excel projection IO timing in `src/store/export_excel.py`, per-source yield & stage timings, and published live baseline report at [`docs/reports/phase-0-baseline-report.md`](../reports/phase-0-baseline-report.md) measuring `967` opportunities, `3,312` evaluations, SQLite read/migration check `771.82 ms`, temp Excel projection `2295.28 ms` / `186,903` bytes, temp Parquet lake build `711.76 ms`, and DuckDB `mart_source_funnel` query `667.42 ms`)*  
       `area/perf`, `phase/0`
-- [x] **#25** E2: Split the monolith into pipeline stages with a single CLI *(done: `src/pipeline/` modules `ingest.py`, `hydrate.py`, `evaluate.py`, `persist.py`, `export.py` and unified `src/cli.py` supporting `python -m src.cli <ingest|evaluate|export|run-all|clean|analytics|sources|ai|baseline|desktop>`, with `src/main.py`, `run_all.py`, and `src/utils/daily_runner.py` delegating to the modular pipeline & telemetry recorder while keeping `HunterMenu.bat`, `HunterApp.bat`, and `RunDaily.bat` working)*  
+- [x] **#25** E2: Split the monolith into pipeline stages with a single CLI *(done: `src/pipeline/` modules `ingest.py`, `hydrate.py`, `evaluate.py`, `persist.py`, `export.py` and unified `src/cli.py` supporting `python -m src.cli <ingest|evaluate|export|run-all|clean|analytics|sources|ai|assist|baseline|desktop>`, with `src/main.py`, `run_all.py`, and `src/utils/daily_runner.py` delegating to the modular pipeline & telemetry recorder while keeping `HunterMenu.bat`, `HunterApp.bat`, and `RunDaily.bat` working)*  
       `area/perf`, `phase/0`
 - [x] **#26** E3: Make the run summary and exit status truthful per source *(done in `run_all.py` and `src/utils/daily_runner.py`)*  
       `area/perf`, `phase/0`
-- [ ] **#31** Roadmap: SQLite WAL → DuckDB platform, source consolidation, System-1 tiering, assistants, and prediction research *(tracking issue mirrored by this file; Phases 0, 1, 2, and 3 complete; Phases 4 and 5 remain open)*  
+- [ ] **#31** Roadmap: SQLite WAL → DuckDB platform, source consolidation, System-1 tiering, assistants, and prediction research *(tracking issue mirrored by this file; Phases 0, 1, 2, 3, and 4 complete; Phase 5 remains open)*  
       `area/data`, `area/infra`, `phase/0`
 - [x] **#32** Desktop GUI & HTTP preview (`src/desktop/`): pywebview + token-hardened loopback UI backed by `src/store/` & `store.py` — see [desktop-api.md](../design/desktop-api.md)  
       `area/infra`, `phase/0`
@@ -79,13 +79,13 @@
 
 ## Phase 4 — Embeddings and assistants
 
-- [ ] **#4** Epic D — Embeddings and small classifiers: paper reviewer, personal-info helper, applier  
+- [x] **#4** Epic D — Embeddings and small classifiers: paper reviewer, personal-info helper, applier *(complete; Decision `D7` resolved as DuckDB `array_cosine_similarity` over Parquet, verified via [`docs/reports/epic-d-assistants-report.md`](../reports/epic-d-assistants-report.md) and `tests/test_epic_d_assistants.py`)*  
       `area/ai`, `phase/4`
-- [ ] **#21** D1: Embedding index over opportunities, raw documents, and applicant profiles *(deferred gate: `duckdb vss` vs. `sqlite-vec`)*  
-      `area/data`, `area/ai`, `phase/4`, `needs-decision`
-- [ ] **#22** D2: Paper-review assistant with a written YAML rubric and quoted evidence spans  
+- [x] **#21** D1: Embedding index over opportunities, raw documents, and applicant profiles *(done & D7 resolved: DuckDB `array_cosine_similarity` over Parquet at `data/lake/embeddings.parquet` + `embeddings.manifest.json` with zero new runtime dependencies; `src/ai/embed.py` with `LocalSemanticEmbedder` `local-tfidf-ngram-v1` `dim=256`, pluggable `OllamaEmbedder`/`GeminiEmbedder`, read-only SQLite `?mode=ro`, read-only `find_near_duplicates`, and `python -m src.ai <embed-build|search|near-dups>`; live `data/processed_history.db` check indexed `1,056` opportunities and flagged `Trento Excellence Grants` vs `University of Trento Excellence Grants` at `0.9916`)*  
+      `area/data`, `area/ai`, `phase/4`
+- [x] **#22** D2: Paper-review assistant with a written YAML rubric and quoted evidence spans *(done: `src/assist/rubrics/{sop_review,paper_review}.yaml` + `src/assist/review.py` `review_document` with verified substring `EvidenceSpan` offsets and cross-check `detect_unsupported_claims` citing both document & opportunity verbatim quotes, verified via `tests/test_epic_d_assistants.py`)*  
       `area/ai`, `phase/4`, `experimental`
-- [ ] **#23** D3: Personal-info helper and applier assistant: data-driven multi-profile support, checklists, gap analysis, ICS calendar  
+- [x] **#23** D3: Personal-info helper and applier assistant: data-driven multi-profile support, checklists, gap analysis, ICS calendar *(done: `config/profiles/{physics_msc_template,cs_phd_template}.yaml`, `src/assist/profiles.py`, `src/assist/applier.py`, `src/assist/cli.py`, and `src/cli.py assist`; hard boundary enforced via `FORBIDDEN_CREDENTIAL_KEYS` raising `ValueError` and zero outbound HTTP/submission imports; verified live on **EPFL Excellence Fellowships 2027** (`deadline: 2026-12-15`) with `physics_msc_template` (`readiness=75`, `MISSING_DOC_SOP`) vs `cs_phd_template` (`readiness=82`, `TARGET_DEGREE_MISMATCH`), plus RFC 5545 ICS export of `15` `VEVENT`s with `-P14D`, `-P7D`, `-P1D` alarms)*  
       `area/ai`, `phase/4`, `experimental`
 
 ## Phase 5 — Statistics and prediction (experimental)

@@ -65,7 +65,9 @@ Sitemap / RSS DAAD, EURAXESS)                                          Stealth B
 ### 3. Canonical Store, Analytics Lake, Lifecycle & Desktop UI
 - **SQLite WAL Canonical Store (`src/store/`, `src/core/store.py`):** `src/store/schema.sql` and `src/store/migrate.py` manage 11 versioned tables in `data/processed_history.db` (`schema_migrations`, `opportunities`, `evaluations`, `ingest_queue`, `processed_hashes`, `suppressed_hashes`, `sources`, `source_observations`, `raw_documents`, `profiles`, `applications`). `src/store/identity.py` unifies URL/title alias deduplication (`[GS]`/`[GSS]`/`[HS]`/`[CS]`/`[CTS]`/`[OG]`), `src/store/import_excel.py` provides idempotent multi-sheet `.xlsx`/CSV import with `--dry-run` and `legacy_import` evaluations, and `src/store/writer.py` + `src/store/export_excel.py` project `scholarships_tracker.xlsx` strictly from SQLite (with `scholarships_tracker.xlsx.lock` and `data/pending_exports.csv` fallback when Excel is open).
 - **Parquet Lake & DuckDB Analytical Marts (`src/analytics/`):** `python -m src.analytics build` exports canonical SQLite tables to `data/lake/*.parquet`, and DuckDB SQL marts (`mart_source_funnel`, `mart_score_distribution`, `mart_deadline_calendar`, `mart_dup_rate`) query the lake directly with no Excel in the loop.
-- **Modular Pipeline, Unified CLI & Telemetry (`src/pipeline/`, `src/cli.py`, `src/telemetry.py`):** Stages are split into `src/pipeline/` (`ingest.py`, `hydrate.py`, `evaluate.py`, `persist.py`, `export.py`) behind `python -m src.cli` (`ingest`, `evaluate`, `export`, `run-all`, `clean`, `analytics`, `sources`, `ai`, `baseline`, `desktop`), while `src/main.py`, `run_all.py`, and `src/utils/daily_runner.py` delegate to the modular pipeline and `RunRecorder` (`data/telemetry/runs.jsonl`, tracking per-stage ms, Groq/Gemini/Ollama call & token usage, Excel IO timings, and per-source yield).
+- **Semantic Embeddings & Read-Only Near-Duplicate Scan (`src/ai/embed.py`, `src/ai/cli.py`):** `LocalSemanticEmbedder` (`local-tfidf-ngram-v1`, `dim=256`, zero extra runtime dependencies, plus pluggable `OllamaEmbedder`/`GeminiEmbedder`) indexes opportunities, `raw_documents`, and `profiles` from read-only SQLite (`?mode=ro`) into `data/lake/embeddings.parquet` (+ `embeddings.manifest.json`) and queries via DuckDB `array_cosine_similarity` (`python -m src.ai <embed-build|search|near-dups>`). Live `data/processed_history.db` verification indexed `1,056` opportunities and flagged read-only near-duplicates (`Trento Excellence Grants` vs `University of Trento Excellence Grants` at `0.9916`, zero auto-merges).
+- **Paper/SOP Review & Multi-Profile Applier Assistant (`src/assist/`, `config/profiles/`):** Rubric-driven YAML document reviewer (`src/assist/rubrics/{sop_review,paper_review}.yaml`, `src/assist/review.py` `review_document` with verified substring `EvidenceSpan` offsets and `detect_unsupported_claims` citing both document and opportunity verbatim quotes), data-driven multi-profile support (`config/profiles/{physics_msc_template,cs_phd_template}.yaml`, `src/assist/profiles.py`), readiness checklists & RFC 5545 ICS deadline calendar export (`src/assist/applier.py`, `src/assist/cli.py`, `python -m src.cli assist`). Enforces hard security boundaries (`FORBIDDEN_CREDENTIAL_KEYS` raises `ValueError`, zero outbound HTTP/submission imports).
+- **Modular Pipeline, Unified CLI & Telemetry (`src/pipeline/`, `src/cli.py`, `src/telemetry.py`):** Stages are split into `src/pipeline/` (`ingest.py`, `hydrate.py`, `evaluate.py`, `persist.py`, `export.py`) behind `python -m src.cli` (`ingest`, `evaluate`, `export`, `run-all`, `clean`, `analytics`, `sources`, `ai`, `assist`, `baseline`, `desktop`), while `src/main.py`, `run_all.py`, and `src/utils/daily_runner.py` delegate to the modular pipeline and `RunRecorder` (`data/telemetry/runs.jsonl`, tracking per-stage ms, Groq/Gemini/Ollama call & token usage, Excel IO timings, and per-source yield).
 - **Suppression & Archiving (`src/utils/clean_excel.py`):** Deletes expired deadlines and low-fit (`Red`, `< 50`) rows from SQLite, moves `Done`/`Applied`/`Completed`/`Submitted` rows to `Archive_Done_Applied`, records suppressed keys in `suppressed_hashes`, and re-projects Excel via `src/store/export_excel.py`.
 - **Desktop Application (`python -m src.desktop` / `HunterApp.bat`):** pywebview desktop window (and `--serve` browser preview) for inspecting SQLite-backed opportunities, marking rows `Active`/`Applied`/`Done`, running scrapers, harvesting seed/roundup URLs, running `source_provenance` and `upstream_backfill` tasks, cleaning the tracker, checking API keys, and configuring Windows Task Scheduler daily sweeps (`RunDaily.bat`).
 
@@ -194,6 +196,19 @@ python -m src.ai decide --text "Fully funded PhD fellowship in theoretical physi
 python -m src.ai eval-gold --output docs/reports/epic-c-eval-report.md
 python -m src.cli ai eval-gold --output docs/reports/epic-c-eval-report.md
 
+# Semantic Embeddings & Read-Only Near-Duplicate Scan (Epic D / D1)
+python -m src.ai embed-build
+python -m src.ai search --query "fully funded theoretical physics graduate fellowship" --top-k 5
+python -m src.ai near-dups --threshold 0.90
+
+# Paper/SOP Review, Multi-Profile Checklists & ICS Calendar (Epic D / D2 & D3)
+python -m src.assist rubrics
+python -m src.assist review --doc sop.txt --key <canonical_key> --rubric sop_review
+python -m src.assist profiles --sync-store
+python -m src.assist checklist --profile physics_msc_template --key <canonical_key>
+python -m src.assist ics --limit 15 --days 14,7,1 --output data/reports/deadlines.ics
+python -m src.cli assist profiles
+
 # Compatibility & direct scraper invocations
 python run_all.py
 python src/scrapers/portal_feeds.py --portal all --pages 2 --include-seeds
@@ -269,6 +284,7 @@ Evaluated opportunities are projected to `scholarships_tracker.xlsx` with condit
 - [Phase 0 Baseline Telemetry Report](docs/reports/phase-0-baseline-report.md)
 - [Epic B Source Provenance Report](docs/reports/epic-b-provenance-report.md)
 - [Epic C Gold-Set Evaluation Report](docs/reports/epic-c-eval-report.md)
+- [Epic D Assistants & Verification Report](docs/reports/epic-d-assistants-report.md)
 - [Model & Tiering Registry](config/models.yaml)
 - [Workspace Guidelines & Privacy Invariants](GEMINI.md)
 - [Source Package Overview](src/README.md)

@@ -1,8 +1,8 @@
 # ScholarshipsHunter — Master Implementation Plan
 
-> **Status:** Active implementation — **Phases 0, 1, 2, and 3 (`Epic E` Foundations, `Epic A` Data Platform, `Epic B` Source Consolidation, and `Epic C` System-1 Decision Tier) are complete**. Phases 4–5 remain open under `#31`.
+> **Status:** Active implementation — **Phases 0, 1, 2, 3, and 4 (`Epic E` Foundations, `Epic A` Data Platform, `Epic B` Source Consolidation, `Epic C` System-1 Decision Tier, and `Epic D` Embeddings & Assistants) are complete**. Phase 5 (`#6`, `#27`–`#30`) remains open under `#31`.
 >
-> **Companion docs:** [Issue index](../roadmap/issues.md) · [Desktop API contract](../design/desktop-api.md) · [Phase 0 baseline report](../reports/phase-0-baseline-report.md) · [Epic B provenance report](../reports/epic-b-provenance-report.md) · [Epic C eval report](../reports/epic-c-eval-report.md)
+> **Companion docs:** [Issue index](../roadmap/issues.md) · [Desktop API contract](../design/desktop-api.md) · [Phase 0 baseline report](../reports/phase-0-baseline-report.md) · [Epic B provenance report](../reports/epic-b-provenance-report.md) · [Epic C eval report](../reports/epic-c-eval-report.md) · [Epic D assistants report](../reports/epic-d-assistants-report.md)
 
 ## Objectives, Cost / Quota, Timeline & Impact
 
@@ -13,16 +13,16 @@
   * *Phases 3–5:* **AI spend and local compute budgets are gated on Phase 0.2 baseline telemetry.** Exact Groq/Gemini token budgets, Laya/Kev local inference latency targets, and any optional hosted Jev API spend are grounded in `0.2` measurements (`src/telemetry.py`, `docs/reports/phase-0-baseline-report.md`).
 * **Timeline:** Incremental, phase-gated delivery (Phase 0 foundations → Phase 1 data platform & DuckDB marts → Phase 2 portal consolidation → Phase 3 System-1 tiering → Phase 4 embeddings & assistants → Phase 5 experimental forecasting). No phase starts its cutover until the prior phase's exit checks pass.
 * **Impact:**
-  * *Delivered already:* Completed **Phase 0 Foundations (`Epic E`)** (`pyproject.toml`, `uv.lock`, `ruff` lint + `.github/workflows/ci.yml`, `src/telemetry.py` JSONL `RunRecorder` + live baseline report, modular `src/pipeline/` + unified `src/cli.py`, truthful exits, and desktop UI `#32`), **Phase 1 Data Platform (`Epic A`)** (11-table versioned SQLite WAL schema, pure Excel projection, Parquet lake + DuckDB marts, unified identity, and leased `ingest_queue`), **Phase 2 Source Consolidation (`Epic B`)** (baseline provenance audit across 967 opportunities, registry-driven pruning policy & dynamic `_is_aggregator_url()`, and 5 upstream direct sources), and **Phase 3 System-1 Decision Tier (`Epic C`)** (frozen 300-item redacted gold set `data/gold/gold_v1.jsonl`, `config/models.yaml` Laya/HTTP-first System-1 gate + fast/strong generative pools, shared `src/ai/prompts.py`, `0.00%` Green FNR within the `2.00%` error budget, and `35.62%` estimated cost reduction).
-  * *Remaining platform impact:* Multi-profile application checklists & embeddings (`Phase 4`), and calibrated deadline/reopening forecasts (`Phase 5`).
+  * *Delivered already:* Completed **Phase 0 Foundations (`Epic E`)** (`pyproject.toml`, `uv.lock`, `ruff` lint + `.github/workflows/ci.yml`, `src/telemetry.py` JSONL `RunRecorder` + live baseline report, modular `src/pipeline/` + unified `src/cli.py`, truthful exits, and desktop UI `#32`), **Phase 1 Data Platform (`Epic A`)** (11-table versioned SQLite WAL schema, pure Excel projection, Parquet lake + DuckDB marts, unified identity, and leased `ingest_queue`), **Phase 2 Source Consolidation (`Epic B`)** (baseline provenance audit across 967 opportunities, registry-driven pruning policy & dynamic `_is_aggregator_url()`, and 5 upstream direct sources), **Phase 3 System-1 Decision Tier (`Epic C`)** (frozen 300-item redacted gold set `data/gold/gold_v1.jsonl`, `config/models.yaml` Laya/HTTP-first System-1 gate + fast/strong generative pools, shared `src/ai/prompts.py`, `0.00%` Green FNR within the `2.00%` error budget, and `35.62%` estimated cost reduction), and **Phase 4 Embeddings & Assistants (`Epic D`)** (Decision `D7` resolved as DuckDB `array_cosine_similarity` over `data/lake/embeddings.parquet` with `LocalSemanticEmbedder` `local-tfidf-ngram-v1` `dim=256`, `1,056` indexed opportunities and read-only near-duplicate detection, YAML-rubric `review_document` with verified `EvidenceSpan` offsets & `detect_unsupported_claims`, data-driven multi-profile checklists verified live on **EPFL Excellence Fellowships 2027**, RFC 5545 ICS calendar export, and hard read-only/no-credential boundaries).
+  * *Remaining platform impact:* Calibrated deadline/reopening forecasts, score calibration, and funnel/cost research (`Phase 5`).
 
 ---
 
-## 1. Verified starting point (Phases 0–3 complete)
+## 1. Verified starting point (Phases 0–4 complete)
 
-Everything below was verified directly against the checked-out repository (building on baseline `41cc78b` and re-baseline `a4d82bd` through Phase 3 completion).
+Everything below was verified directly against the checked-out repository (building on baseline `41cc78b` and re-baseline `a4d82bd` through Phase 4 completion).
 
-### 1.1 Implemented since baseline `41cc78b` (Epics E, A, B & C)
+### 1.1 Implemented since baseline `41cc78b` (Epics E, A, B, C & D)
 
 | ID | Implemented capability | Verified evidence |
 | :-- | :--- | :--- |
@@ -37,14 +37,17 @@ Everything below was verified directly against the checked-out repository (build
 | **I9** | **Reproducible env/CI, baseline telemetry & modular pipeline (`0.1`, `0.2`, `E2`):** `pyproject.toml`, `uv.lock` (`!uv.lock` in `.gitignore`), `[tool.ruff.lint]` (`ruff check .` 0 errors), `.github/workflows/ci.yml` (`uv sync --frozen --dev --python 3.12`, `ruff check .`, `pytest -q`); `src/telemetry.py` JSONL `RunRecorder` (`data/telemetry/runs.jsonl`), LLM & Excel IO instrumentation, and [phase-0-baseline-report.md](../reports/phase-0-baseline-report.md); modular `src/pipeline/` (`ingest.py`, `hydrate.py`, `evaluate.py`, `persist.py`, `export.py`) + unified `src/cli.py` preserving `HunterMenu.bat`, `HunterApp.bat`, and `RunDaily.bat`. | `pyproject.toml`, `uv.lock`, `.github/workflows/ci.yml`, `src/telemetry.py`, `src/pipeline/`, `src/cli.py`, [phase-0-baseline-report.md](../reports/phase-0-baseline-report.md) |
 | **I10** | **Frozen 300-item gold set & evaluation harness (`C1`, `D5`):** Stratified redacted gold set (`Green`: `117`, `Yellow`: `120`, `Red`: `63` across `19` sources; `sha256: bec457f4bb45839139eec95a0b775644462fb5fd81d6b3db10150a637bff83a9`) committed in-repo with evaluation harness reporting `reject=3` (`1.00%`), `accept=114` (`38.00%` fast tier), `escalate=183` (`61.00%` strong tier), `0 / 117` (`0.00%`) `Green` FNR (within `2.00%` budget), `is_opportunity` `1.0000`, `field_fit` `0.9400`, `fully_funded` `0.7867`, Brier `0.3148`, `p50=0.748 ms`, `p95=1.351 ms`, and `35.62%` cost reduction (`$0.166560` -> `$0.107233`). | `data/gold/gold_v1.jsonl`, `data/gold/gold_v1.manifest.json`, `src/ai/gold.py`, [epic-c-eval-report.md](../reports/epic-c-eval-report.md) |
 | **I11** | **Model registry, System-1 gate & tiered extraction (`C4`, `C2`, `C3`, `D6`):** Laya/HTTP-first System-1 cascade (`laya_local` -> `kev_local` optional -> `jev_api` -> `calibrated_heuristic` fallback), `fast_extractors`/`strong_extractors` generative pools, shared `src/ai/prompts.py`, `evaluate_tiered` / `evaluate_opportunity_tiered`, `--tiered` / `HUNTER_TIERED_AI`, `python -m src.ai` / `python -m src.cli ai`, and `tests/test_epic_c_ai_tiering.py` (`235` total offline tests across `9` suites). | `config/models.yaml`, `src/ai/`, `src/core/matcher.py`, `src/pipeline/evaluate.py`, `src/cli.py`, `tests/test_epic_c_ai_tiering.py` |
+| **I12** | **Semantic embedding index & read-only near-dups (`D1`, `D7`):** DuckDB `array_cosine_similarity` over Parquet (`data/lake/embeddings.parquet` + `embeddings.manifest.json`, zero new runtime dependencies); `LocalSemanticEmbedder` (`local-tfidf-ngram-v1`, `dim=256`) + pluggable `OllamaEmbedder`/`GeminiEmbedder`; read-only SQLite (`?mode=ro`) indexing of `1,056` live opportunities and read-only `find_near_duplicates` (`Trento Excellence Grants` vs `University of Trento Excellence Grants` at `0.9916`) via `python -m src.ai <embed-build\|search\|near-dups>`. | `src/ai/embed.py`, `src/ai/cli.py`, [epic-d-assistants-report.md](../reports/epic-d-assistants-report.md) |
+| **I13** | **YAML-rubric paper & SOP reviewer (`D2`):** Rubric-driven evaluation (`sop_review.yaml`, `paper_review.yaml`) via `review_document` returning verified substring `EvidenceSpan` offsets and cross-check `detect_unsupported_claims` citing both document & opportunity verbatim quotes. | `src/assist/rubrics/sop_review.yaml`, `src/assist/rubrics/paper_review.yaml`, `src/assist/review.py`, `tests/test_epic_d_assistants.py` |
+| **I14** | **Multi-profile applier assistant & ICS calendar export (`D3`):** Data-driven profiles (`physics_msc_template.yaml`, `cs_phd_template.yaml`), readiness checklists verified live on **EPFL Excellence Fellowships 2027** (`deadline: 2026-12-15`: `physics_msc_template` `readiness=75` / `MISSING_DOC_SOP` vs `cs_phd_template` `readiness=82` / `TARGET_DEGREE_MISMATCH`), RFC 5545 ICS calendar export (`15` `VEVENT`s with `-P14D`, `-P7D`, `-P1D` alarms), hard security boundary (`FORBIDDEN_CREDENTIAL_KEYS` raises `ValueError`, zero outbound HTTP/submission imports), `python -m src.assist` / `python -m src.cli assist`, and `tests/test_epic_d_assistants.py` (`257` total offline tests across `10` suites). | `config/profiles/`, `src/assist/profiles.py`, `src/assist/applier.py`, `src/assist/cli.py`, `src/cli.py`, `tests/test_epic_d_assistants.py` |
 
 ### 1.2 Remaining gaps & structural debt
 
 | ID | Remaining gap | Verified evidence |
 | :-- | :--- | :--- |
-| **G9** | **Hardcoded single applicant profile & Phase 4–5 capabilities:** `config.APPLICANT_PROFILE` remains a single string constant (`D3` in Phase 4 introduces multi-profile data configs), while Phase 3 System-1 gating (`C1–C4`) is now complete and opt-in via `--tiered` / `HUNTER_TIERED_AI`. (`D1–D3`, `F1–F4` remain open.) | `src/core/config.py:24-43`, `src/pipeline/evaluate.py` |
+| **G9** | **Phase 5 experimental research capabilities (`F1–F4`):** Legacy `config.APPLICANT_PROFILE` remains as the default prompt evaluation string constant while Phase 4 multi-profile data configs (`config/profiles/*.yaml` + SQLite `profiles` via `D3`), semantic embeddings (`D1`), and YAML rubric review (`D2`) are complete. (`F1–F4` in Phase 5 remain open.) | `src/core/config.py:24-43`, `config/profiles/`, `src/assist/` |
 
-**What this state enables:** With **Phase 0 (`Epic E`)**, **Phase 1 (`Epic A`)**, **Phase 2 (`Epic B`)**, and **Phase 3 (`Epic C`)** complete and verified by `235` offline tests across `9` suites, Phase 4 (`D1–D3`) can build directly on the baseline telemetry, unified CLI, 11-table SQLite WAL store, Parquet lake, source provenance registry, and System-1/tiered AI architecture.
+**What this state enables:** With **Phase 0 (`Epic E`)**, **Phase 1 (`Epic A`)**, **Phase 2 (`Epic B`)**, **Phase 3 (`Epic C`)**, and **Phase 4 (`Epic D`)** complete and verified by `257` offline tests across `10` suites, Phase 5 (`F1–F4`) can build directly on the baseline telemetry, unified CLI, 11-table SQLite WAL store, Parquet lake & embeddings, source provenance registry, System-1/tiered AI architecture, and assistant modules.
 
 ---
 
@@ -53,7 +56,7 @@ Everything below was verified directly against the checked-out repository (build
 The project brief originally asked for "a db like duckdb for horizontal scaling". Stated plainly:
 
 - **DuckDB is not a horizontal write-scale engine.** It is an embedded, single-process, columnar OLAP engine. Concurrent writers from multiple processes are not supported; it excels at scanning large tables, joining Parquet, and analytical queries.
-- **Therefore the plan uses DuckDB where it is strong** — analytics, vector search (if selected in Phase 4), statistics, and experiment data — as a read layer over Parquet exported from the store, and keeps the transactional write path on SQLite (WAL) now with a Postgres-portable schema for the day concurrent writers must scale out.
+- **Therefore the plan uses DuckDB where it is strong** — analytics, vector search (selected in Phase 4 / Decision `D7`: DuckDB `array_cosine_similarity` over `data/lake/embeddings.parquet`), statistics, and experiment data — as a read layer over Parquet exported from the store, and keeps the transactional write path on SQLite (WAL) now with a Postgres-portable schema for the day concurrent writers must scale out.
 
 **DECIDED (owner, 2026-11-03):** Go with the recommended topology — DuckDB as the analytical read layer over Parquet, a transactional store underneath with a Postgres-portable schema, and SQLite (WAL) as the initial writer (`src/core/store.py`). Revisit only if parallel scraper writes become the bottleneck; the migration path stays open because the schema avoids SQLite-only constructs.
 
@@ -134,8 +137,10 @@ src/
   desktop/      __init__.py, __main__.py, bridge.py, keys.py, runner.py,
                 server.py, tracker.py, ui/                      <- pywebview + loopback HTTP UI (live via store)
   ai/           registry.py, decisions.py (Laya/Kev/Jev/calibrated_heuristic),
-                extract.py, prompts.py (single prompt builder), gold.py, cli.py <- Phase 3 DONE (embed.py planned Phase 4)
-  assist/       review.py, applier.py, rubrics/*.yaml           (planned Phase 4)
+                extract.py, prompts.py (single prompt builder), gold.py,
+                embed.py, cli.py                              <- Phase 3 & Phase 4 D1 DONE
+  assist/       review.py, profiles.py, applier.py, cli.py,
+                rubrics/{sop_review,paper_review}.yaml        <- Phase 4 D2 & D3 DONE
   analytics/    build_marts.py, duck.py, cli.py                 <- Parquet lake + DuckDB marts (Phase 1 DONE)
   research/     deadlines.py, funnel.py, predict.py, calibration.py  (planned Phase 5)
   telemetry.py  JSONL RunRecorder + baseline report builder     <- telemetry (Phase 0.2 DONE)
@@ -143,14 +148,16 @@ src/
 tests/
   test_core_pipeline.py, test_desktop.py, test_desktop_live.py,
   test_epic_a_platform.py, test_epic_b_sources.py,
-  test_epic_c_ai_tiering.py, test_phase0_foundation.py,
-  test_portal_harvester.py, test_store_and_hardening.py         <- 235 offline tests across 9 suites
+  test_epic_c_ai_tiering.py, test_epic_d_assistants.py,
+  test_phase0_foundation.py, test_portal_harvester.py,
+  test_store_and_hardening.py                                   <- 257 offline tests across 10 suites
 config/
   models.yaml   System-1 decision tier, fast/strong extractors, thresholds & routing <- Phase 3 DONE
+  profiles/     physics_msc_template.yaml, cs_phd_template.yaml <- Phase 4 D3 DONE
 data/
-  lake/         parquet partitions (gitignored)
+  lake/         parquet partitions + embeddings.parquet & embeddings.manifest.json (gitignored)
   gold/         gold_v1.jsonl, gold_v1.manifest.json (frozen 300-item redacted gold set)
-  reports/      generated markdown (gitignored; committed baselines in docs/reports/phase-0-baseline-report.md, docs/reports/epic-b-provenance-report.md & docs/reports/epic-c-eval-report.md)
+  reports/      generated markdown (gitignored; committed baselines in docs/reports/phase-0-baseline-report.md, docs/reports/epic-b-provenance-report.md, docs/reports/epic-c-eval-report.md & docs/reports/epic-d-assistants-report.md)
 ```
 
 ---
@@ -196,12 +203,12 @@ Nothing refactored before it can be measured.
 
 **Environment note:** `Kev` requires Python 3.12/3.13 (no PyTorch wheels for 3.14); `kev_local` stays optional (`enabled: false`) in `config/models.yaml` while `laya_local` (`LAYA_API_URL`) -> `jev_api` (`TYPESAFE_API_KEY`) -> `calibrated_heuristic` handles the tier cleanly out of the box.
 
-### Phase 4 — Embeddings, classifiers, assistants
-- **D1** Embedding index over opportunities, raw documents, and applicant profiles (`sqlite-vec` or `duckdb vss` — deferred Phase 4 decision), versioned model IDs, and near-duplicate report (report only — no auto-merge in this phase).
-- **D2** Paper-review assistant: rubric as YAML (`src/assist/rubrics/*.yaml`), per-criterion evidence spans quoted from the document, unsupported-claim flags citing the opportunity text.
-- **D3** Personal-info helper + applier assistant: profiles as data (supporting a second applicant profile with zero code changes), requirements extraction, document/fee/deadline checklist, gap report, and ICS calendar export. Hard boundary: read-only against external portals, no auto-submission, no credential storage.
+### Phase 4 — Embeddings, classifiers, assistants — `[x]` COMPLETE
+- [x] **D1** Embedding index over opportunities, raw documents, and applicant profiles (`src/ai/embed.py`, `src/ai/cli.py`): DuckDB `array_cosine_similarity` over Parquet (`data/lake/embeddings.parquet` + `embeddings.manifest.json`, resolving Decision `D7` with zero new runtime dependencies), `LocalSemanticEmbedder` (`local-tfidf-ngram-v1`, `dim=256`) + pluggable `OllamaEmbedder`/`GeminiEmbedder`, read-only SQLite (`?mode=ro`) indexing, read-only `find_near_duplicates` (report only — zero auto-merges), and `python -m src.ai <embed-build|search|near-dups>`.
+- [x] **D2** Paper-review assistant (`src/assist/rubrics/{sop_review,paper_review}.yaml`, `src/assist/review.py`): YAML-defined review rubrics, `review_document` returning verified substring `EvidenceSpan` offsets quoted from the document, and cross-check `detect_unsupported_claims` citing both document and opportunity verbatim quotes.
+- [x] **D3** Personal-info helper + applier assistant (`config/profiles/{physics_msc_template,cs_phd_template}.yaml`, `src/assist/profiles.py`, `src/assist/applier.py`, `src/assist/cli.py`, `src/cli.py assist`): profiles as data (supporting a second applicant profile with zero code changes), requirements extraction, document/fee/deadline checklist, gap report, and RFC 5545 ICS calendar export (`15` `VEVENT`s with `-P14D`, `-P7D`, `-P1D` alarms). Hard boundary enforced: read-only against external portals, zero outbound HTTP/submission imports, and `FORBIDDEN_CREDENTIAL_KEYS` raises `ValueError`.
 
-**Exit check:** Paraphrase retrieval top-3 hit on a fixture; 3 planted false claims in a review fixture all flagged; a real open opportunity's checklist verified by hand; profile #2 works via data config alone.
+**Exit check (verified):** Published verification & near-duplicate report ([docs/reports/epic-d-assistants-report.md](../reports/epic-d-assistants-report.md)); live `data/processed_history.db` check indexed `1,056` opportunities into `data/lake/embeddings.parquet` and flagged read-only near-duplicates (`Trento Excellence Grants` vs `University of Trento Excellence Grants` at `0.9916`); planted unsupported claims in review fixtures flagged with verified document + opportunity `EvidenceSpan` offsets; live **EPFL Excellence Fellowships 2027** (`deadline: 2026-12-15`) checklist differentiated by data config alone (`physics_msc_template` `readiness=75` / `MISSING_DOC_SOP` vs `cs_phd_template` `readiness=82` / `TARGET_DEGREE_MISMATCH`) plus RFC 5545 ICS export (`15` `VEVENT`s with `-P14D`, `-P7D`, `-P1D` alarms); `tests/test_epic_d_assistants.py` passes offline (`257` total offline tests across `10` suites in `tests/`).
 
 ### Phase 5 — Methodology, statistics, prediction (experimental)
 - **F1** Typed deadlines: preserve `deadline_raw` alongside the normalized `dates.py` output (`deadline_date` with parse confidence + source), cycle clustering, and measured parse rate across all historical rows.
@@ -223,7 +230,7 @@ Tracked on `Abdulrahman-MA/ScholarshipsHunter` — mirrored in [docs/roadmap/iss
 | 1 — Data platform | [#1 Epic A (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/1) | [#9 A1 schema (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/9), [#10 A2 Excel import (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/10), [#11 A3 Excel→projection (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/11), [#12 A4 DuckDB marts (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/12), [#13 A5 identity (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/13), [#24 E1 DB queue (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/24) |
 | 2 — Sources | [#2 Epic B (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/2) | [#14 B1 provenance audit (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/14), [#15 B2 registry+prune (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/15), [#16 B3 backfill upstream (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/16) |
 | 3 — System-1 tiering | [#3 Epic C (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/3) | [#17 C1 gold set+harness (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/17), [#18 C2 pre-filter (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/18), [#19 C3 small-model tier (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/19), [#20 C4 model registry (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/20) |
-| 4 — Assistants | [#4 Epic D](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/4) | [#21 D1 embeddings](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/21), [#22 D2 paper reviewer](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/22), [#23 D3 applier](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/23) |
+| 4 — Assistants | [#4 Epic D (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/4) | [#21 D1 embeddings (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/21), [#22 D2 paper reviewer (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/22), [#23 D3 applier (done)](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/23) |
 | 5 — Research | [#6 Epic F](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/6) | [#27 F1 deadlines](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/27), [#28 F2 funnel/cost](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/28), [#29 F3 reopening prediction](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/29), [#30 F4 calibration](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/30) |
 
 Tracking issue: [#31 Roadmap](https://github.com/Abdulrahman-MA/ScholarshipsHunter/issues/31).
@@ -260,7 +267,8 @@ Sequencing constraints that invert numeric order:
 * **D4 — Aggregator portal pruning thresholds (`B2`) — DECIDED & IMPLEMENTED (`Epic B`):** Disable (`enabled: false`) any `aggregator_portal` in `data/portal_sources.json` once `total_items >= 5`, `overlap_rate >= 0.70`, and `unique_qualified_yield <= 0` via `python -m src.sources prune --apply`. In the baseline audit ([epic-b-provenance-report.md](../reports/epic-b-provenance-report.md)), `0` portals met this threshold, so all 7 remain `enabled: true` until `source_observations` telemetry warrants pruning.
 * **D5 — Gold set location (`C1`) — RESOLVED & IMPLEMENTED (`Epic C`):** Committed redacted 300-item stratified gold set in-repo at `data/gold/gold_v1.jsonl` + `data/gold/gold_v1.manifest.json` (`sha256: bec457f4bb45839139eec95a0b775644462fb5fd81d6b3db10150a637bff83a9`, `Green`: `117`, `Yellow`: `120`, `Red`: `63` across `19` sources), verified via `python -m src.ai eval-gold` ([epic-c-eval-report.md](../reports/epic-c-eval-report.md)).
 * **D6 — Decision-tier deployment order (`C2`/`C4`) — RESOLVED & IMPLEMENTED (`Epic C`):** Laya/HTTP-first System-1 routing in `config/models.yaml` (`laya_local` -> `kev_local` optional/disabled by default -> `jev_api` -> `calibrated_heuristic` offline calibrated fallback), paired with `fast_extractors` / `strong_extractors` generative pools and per-stage routing (`backlog_eval`, `deep_eval`, `manual_url`).
+* **D7 — Vector store backend (`D1`, Phase 4 gate) — RESOLVED & IMPLEMENTED (`Epic D`):** DuckDB `array_cosine_similarity` over Parquet (`data/lake/embeddings.parquet` + `data/lake/embeddings.manifest.json`, zero new runtime dependencies), reusing the Phase 1 DuckDB/Parquet lake layer alongside `LocalSemanticEmbedder` (`local-tfidf-ngram-v1`, `dim=256`) and pluggable `OllamaEmbedder`/`GeminiEmbedder` adapters in `src/ai/embed.py`.
 
 ### Deferred decision gates
 
-* **D7 — Vector store backend (`D1`, Phase 4 gate — DEFERRED):** `duckdb vss` (reusing the Phase 1 DuckDB layer) vs. `sqlite-vec` (co-located with `data/processed_history.db`). Deferred until Phase 4 (`D1`) begins.
+None currently open — architecture decisions `D1`–`D7` are all resolved and implemented through Phase 4.

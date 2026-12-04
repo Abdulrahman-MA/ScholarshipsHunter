@@ -1,12 +1,13 @@
 # `src` — ScholarshipsHunter Application Blueprint
 
 ## Purpose
-Top-level source tree for ScholarshipsHunter: modular 5-stage ingestion/hydration/evaluation/persistence/export pipeline (`src/pipeline/`), unified CLI (`src/cli.py`), JSONL run telemetry & live baseline benchmarking (`src/telemetry.py`), direct upstream backfill & source provenance/pruning, leased queueing, canonical SQLite WAL storage + Excel projection, Parquet/DuckDB analytics, lifecycle maintenance utilities, and the local desktop/browser UI.
+Top-level source tree for ScholarshipsHunter: modular 5-stage ingestion/hydration/evaluation/persistence/export pipeline (`src/pipeline/`), unified CLI (`src/cli.py`), JSONL run telemetry & live baseline benchmarking (`src/telemetry.py`), System-1 gating, tiered extraction & Parquet/DuckDB semantic embeddings (`src/ai/`), local paper/SOP review, applicant profiles, readiness checklists & ICS export (`src/assist/`), direct upstream backfill & source provenance/pruning, leased queueing, canonical SQLite WAL storage + Excel projection, Parquet/DuckDB analytics, lifecycle maintenance utilities, and the local desktop/browser UI.
 
 ## Child Subsystem Contracts (Peanuts)
 | Subsystem | Contract | Responsibility |
 | --- | --- | --- |
-| `src/ai/` | [ai/README.md](ai/README.md) | Model registry & health checks (`config/models.yaml`, `registry.py`), shared prompt builder (`prompts.py`), System-1 `DecisionGate` (`decisions.py`), fast/strong tiered extraction (`extract.py`), frozen SHA-256 gold harness (`gold.py`), and `python -m src.ai` CLI. |
+| `src/ai/` | [ai/README.md](ai/README.md) | Model registry & health checks (`config/models.yaml`, `registry.py`), shared prompt builder (`prompts.py`), System-1 `DecisionGate` (`decisions.py`), fast/strong tiered extraction (`extract.py`), Parquet/DuckDB semantic embeddings & near-duplicate detection (`embed.py`), frozen SHA-256 gold harness (`gold.py`), and `python -m src.ai` CLI (`cli.py`). |
+| `src/assist/` | [assist/README.md](assist/README.md) | Zero-network paper/SOP rubric review & verbatim claim verification (`review.py`, `rubrics/*.yaml`), credential-safe YAML/SQLite applicant profiles (`profiles.py`, `config/profiles/*.yaml`), read-only application readiness checklists & RFC 5545 ICS deadline export (`applier.py`), and `python -m src.assist` CLI (`cli.py`). |
 | `src/pipeline/` | [pipeline/README.md](pipeline/README.md) | Modular 5-stage pipeline (`ingest.py`, `hydrate.py`, `evaluate.py`, `persist.py`, `export.py`) orchestrating async scrapers, `<75`-word webpage hydration, locked LLM backlog evaluation + DLQ handling, Excel/SQLite persistence + hash ack, and Parquet lake export. |
 | `src/store/` | [store/README.md](store/README.md) | Canonical SQLite WAL schema & versioned migrations (`migrate.py`), identity/legacy hash aliases (`identity.py`), leased `ingest_queue` (`queue.py`), single-write-boundary mutations (`writer.py`), and lossless Excel import/projection CLIs (`import_excel.py`, `export_excel.py`). |
 | `src/analytics/` | [analytics/README.md](analytics/README.md) | Atomic Parquet lake export (`build_marts.py`) and in-memory DuckDB marts (`duck.py`, `cli.py`) for source funnels, score brackets, deadline urgency, and duplication/queue telemetry. |
@@ -19,13 +20,13 @@ Top-level source tree for ScholarshipsHunter: modular 5-stage ingestion/hydratio
 ## Top-Level Modules & Entrypoints
 
 ### `src/cli.py` — Unified CLI (`python -m src.cli`)
-Wraps every invocation in `telemetry.RunRecorder(f"cli:{command}")` and dispatches 10 subcommands:
+Wraps every invocation in `telemetry.RunRecorder(f"cli:{command}")` and dispatches 11 subcommands:
 - `ingest [--sources S] [--timeout N]`: Runs Stage 1 concurrent scraping via `src.pipeline.ingest.run_ingest`.
 - `evaluate [--limit N] [--mode backlog|portals] [--sleep S] [--tiered]`: Optionally harvests `portal_feeds` (`--mode portals`) and runs Stage 3 `src.pipeline.evaluate.evaluate_backlog` (passing `use_decision_gate=True` when `--tiered` is set).
 - `export [--output PATH] [--db PATH] [--lake] [--lake-dir PATH]`: Runs Stage 5 `src.pipeline.export.run_export` (Excel projection + optional Parquet lake).
 - `run-all [--sources S] [--skip-eval] [--limit N] [--lake]`: Executes `ingest` -> conditional `evaluate` (when `has_ai_backend()`) -> optional `export --lake`.
 - `clean [--auto] [--keep-expired] [--keep-red] [--keep-done] [--excel PATH]`: Runs `src.utils.clean_excel.clean_tracker` (or `src.store.writer.clean_store` when no tracker/opportunities exist).
-- `analytics ...`, `sources ...`, `ai ...`, `desktop ...`: Forwards remaining arguments to `src.analytics.cli.main`, `src.sources.cli.main`, `src.ai.cli.main`, and `src.desktop.__main__.main`.
+- `analytics ...`, `sources ...`, `ai ...`, `assist ...`, `desktop ...`: Forwards remaining arguments to `src.analytics.cli.main`, `src.sources.cli.main`, `src.ai.cli.main`, `src.assist.cli.main`, and `src.desktop.__main__.main`.
 - `baseline [--db PATH] [--output PATH] [--telemetry PATH] [--no-lake] [--no-excel] [--json]`: Runs non-destructive `telemetry.measure_live_baseline` (or `write_baseline_report`) and prints Markdown or JSON.
 
 ### `src/telemetry.py` — JSONL Run Telemetry & Live Baseline
