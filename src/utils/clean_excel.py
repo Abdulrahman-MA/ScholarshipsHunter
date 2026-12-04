@@ -306,14 +306,15 @@ def run(argv=None) -> int:
     parser.add_argument("--excel", default=None, help="Optional path to tracker workbook")
     args = parser.parse_args(argv)
 
-    excel_path = args.excel or config.OUTPUT_EXCEL_FILE
+    excel_path = _resolve_excel_path(args.excel)
+    target_db = _resolve_db_path(excel_path)
 
     print("==================================================")
     print(" Excel Cleaner & Lifecycle Sweeper ")
     print("==================================================")
 
-    if not os.path.exists(excel_path):
-        print(f"Error: Could not find {excel_path}")
+    if not os.path.exists(excel_path) and _count_opportunities(target_db) == 0:
+        print(f"Error: Could not find {excel_path} and no opportunities exist in {target_db}")
         return 1
 
     if not args.auto:

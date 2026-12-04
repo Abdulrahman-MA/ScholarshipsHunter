@@ -9,6 +9,7 @@ import sqlite3
 import statistics
 import sys
 import tempfile
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -59,15 +60,14 @@ def _open_readonly_connection(db_path: str) -> sqlite3.Connection | None:
         conn = sqlite3.connect(":memory:", timeout=30.0)
     else:
         abs_path = os.path.abspath(db_path)
-        try:
-            conn = sqlite3.connect(f"file:{abs_path}?mode=ro", uri=True, timeout=30.0)
-        except sqlite3.Error:
-            conn = sqlite3.connect(abs_path, timeout=30.0)
+        uri = f"{Path(abs_path).resolve().as_uri()}?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=30.0)
     conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA query_only=ON;")
-    except sqlite3.Error:
-        pass
+    except Exception:
+        conn.close()
+        raise
     return conn
 
 

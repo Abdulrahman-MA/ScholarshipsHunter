@@ -271,10 +271,10 @@ DEFAULT_PORTALS: dict[str, dict[str, Any]] = {
         "mode": "direct_html_index",
         "base_url": "https://www.ictp.it",
         "index_urls": [
-            "https://www.ictp.it/opportunity/postgraduate-diploma-programme",
+            "https://www.ictp.it/opportunity/ictp-postgraduate-diploma-programme",
             "https://www.ictp.it/home/education",
         ],
-        "url_filter": ["/opportunity/", "/home/education", "/programme"],
+        "url_filter": ["/opportunity/", "/programme", "/diploma", "/phd", "/master"],
         "is_aggregator_host": False,
         "enabled": True,
     }),
@@ -289,7 +289,8 @@ DEFAULT_PORTALS: dict[str, dict[str, Any]] = {
         ],
         "url_filter": ["/stipendium/datenbank/en/"],
         "is_aggregator_host": False,
-        "enabled": True,
+        "enabled": False,
+        "notes": "Disabled: live HTTP 403 WAF on www2.daad.de scholarship database; requires API/browser feed",
     }),
     "euraxess": _with_provenance_defaults({
         "key": "euraxess",
@@ -301,6 +302,8 @@ DEFAULT_PORTALS: dict[str, dict[str, Any]] = {
             "https://euraxess.ec.europa.eu/jobs/search?f%5B0%5D=job_research_field%3A406",
         ],
         "url_filter": ["/jobs/"],
+        "url_regex": r"/jobs/\d+",
+        "exclude_url_patterns": ["/jobs/search", "?sort[", "sort[", "f[0]="],
         "is_aggregator_host": False,
         "enabled": True,
     }),
@@ -568,7 +571,8 @@ def apply_pruning_policy(
         evaluated.append(source_key)
 
         if (
-            overlap_rate is not None
+            str(cfg.get("origin_type") or "") == "aggregator_portal"
+            and overlap_rate is not None
             and unique_qualified_yield is not None
             and total_items >= min_items
             and overlap_rate >= max_overlap

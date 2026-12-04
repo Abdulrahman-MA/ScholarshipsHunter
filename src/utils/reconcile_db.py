@@ -265,7 +265,7 @@ def reconcile(
                     keys_to_prune.extend(candidate_keys)
             if keys_to_prune:
                 pruned_backlog = queue_store.remove_from_backlog(
-                    keys_to_prune, backlog_path=target_backlog
+                    keys_to_prune, backlog_path=target_backlog, db_path=target_db
                 )
 
     removed = len(to_delete)

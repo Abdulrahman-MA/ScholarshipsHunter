@@ -6,10 +6,12 @@ import html
 import json
 import os
 import re
+import sqlite3
 import sys
 import time
+from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -488,6 +490,14 @@ def _extract_surrounding_card_text(anchor, anchor_text: str) -> tuple[str, str]:
     return best_title.strip(), card_text.strip()
 
 
+def _parse_clean_html(html_str: str) -> BeautifulSoup:
+    """Parse HTML and strip navigation/chrome tags so menus never pollute raw_text."""
+    soup = BeautifulSoup(html_str, "html.parser")
+    for tag in soup(["script", "style", "noscript", "nav", "header", "footer"]):
+        tag.decompose()
+    return soup
+
+
 def parse_direct_html_index(
     html_str: str,
     index_url: str,
@@ -504,11 +514,14 @@ def parse_direct_html_index(
     base_url = str(cfg.get("base_url") or index_url)
     base_host = _strip_www(urlsplit(base_url).netloc or urlsplit(index_url).netloc)
     url_filters = [str(f).strip() for f in (cfg.get("url_filter") or []) if str(f).strip()]
+    exclude_url_patterns = [
+        str(p).strip() for p in (cfg.get("exclude_url_patterns") or []) if str(p).strip()
+    ]
+    url_regex_raw = str(cfg.get("url_regex") or "").strip()
+    url_regex = re.compile(url_regex_raw, re.IGNORECASE) if url_regex_raw else None
     canon_index = http_client.canonicalize_url(index_url)
 
-    soup = BeautifulSoup(html_str, "html.parser")
-    for tag in soup(["script", "style", "noscript"]):
-        tag.decompose()
+    soup = _parse_clean_html(html_str)
 
     results: list[dict[str, Any]] = []
     seen_local: set[str] = set()
@@ -544,9 +557,27 @@ def parse_direct_html_index(
         if parsed.path.lower().endswith(_ASSET_EXTENSIONS):
             continue
 
+        path_and_query = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+        decoded_pq = unquote(path_and_query)
+        low_pq = path_and_query.lower()
+        low_decoded_pq = decoded_pq.lower()
+
+        if exclude_url_patterns and any(
+            pat.lower() in low_pq or pat.lower() in low_decoded_pq
+            for pat in exclude_url_patterns
+        ):
+            continue
+
+        if url_regex is not None and not (
+            url_regex.search(parsed.path or "/") or url_regex.search(decoded_pq)
+        ):
+            continue
+
         if url_filters:
-            path_and_query = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
-            if not any(flt.lower() in path_and_query.lower() for flt in url_filters):
+            if not any(
+                flt.lower() in low_pq or flt.lower() in low_decoded_pq
+                for flt in url_filters
+            ):
                 continue
 
         anchor_text = " ".join(anchor.get_text(" ", strip=True).split())
@@ -678,7 +709,10 @@ def fetch_direct_html_index(
                 try:
                     d_url, d_body, d_status = _call_fetch(link, fetch_fn=fetch_fn, timeout=15.0)
                     if d_status < 400 and isinstance(d_body, str) and d_body:
-                        extracted = http_client.extract_article_content_and_links(d_body, d_url or link)
+                        clean_detail_html = str(_parse_clean_html(d_body))
+                        extracted = http_client.extract_article_content_and_links(
+                            clean_detail_html, d_url or link
+                        )
                         d_text = (extracted.get("text") or "").strip()
                         if len(d_text) > len(item["raw_text"]):
                             enriched = f"{item['raw_text']}\n\n[Detail Page]:\n{d_text[:8000]}"
@@ -698,12 +732,61 @@ def fetch_direct_html_index(
     return candidates
 
 
+def _is_processed_or_suppressed_readonly(keys: list[str], db_path: str | None = None) -> bool:
+    """Check processed/suppressed tables strictly read-only without initializing or mutating DB."""
+    hashes = queue_store._candidate_hashes(keys)
+    if not hashes:
+        return False
+    target_db = queue_store._resolve_db_path(db_path)
+    if not target_db or (target_db != ":memory:" and not os.path.exists(target_db)):
+        return False
+    if target_db == ":memory:":
+        return False
+
+    uri = f"{Path(os.path.abspath(target_db)).resolve().as_uri()}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=30.0)
+    try:
+        conn.execute("PRAGMA query_only=ON;")
+        tables = {
+            str(row[0])
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('processed_hashes', 'suppressed_hashes')"
+            ).fetchall()
+        }
+        chunk_size = 400
+        for i in range(0, len(hashes), chunk_size):
+            chunk = hashes[i : i + chunk_size]
+            placeholders = ",".join("?" for _ in chunk)
+            if "processed_hashes" in tables:
+                if (
+                    conn.execute(
+                        f"SELECT 1 FROM processed_hashes WHERE hash IN ({placeholders}) LIMIT 1",
+                        chunk,
+                    ).fetchone()
+                    is not None
+                ):
+                    return True
+            if "suppressed_hashes" in tables:
+                if (
+                    conn.execute(
+                        f"SELECT 1 FROM suppressed_hashes WHERE hash IN ({placeholders}) LIMIT 1",
+                        chunk,
+                    ).fetchone()
+                    is not None
+                ):
+                    return True
+        return False
+    finally:
+        conn.close()
+
+
 def fetch_upstream_source(
     cfg: dict[str, Any],
     seen_urls: set[str] | None = None,
     limit: int = 25,
     fetch_fn: Callable[[str], Any] | None = None,
     db_path: str | None = None,
+    dry_run: bool = False,
 ) -> list[dict[str, Any]]:
     """Fetch candidates from a configured upstream source, skipping seen/processed items."""
     mode = str(cfg.get("mode") or "").strip()
@@ -729,7 +812,12 @@ def fetch_upstream_source(
             str(item.get("source_url") or ""),
             *(item.get("extra_hashes") or []),
         ]
-        if queue_store.is_processed_or_suppressed(keys, db_path=db_path):
+        already_seen = (
+            _is_processed_or_suppressed_readonly(keys, db_path=db_path)
+            if dry_run
+            else queue_store.is_processed_or_suppressed(keys, db_path=db_path)
+        )
+        if already_seen:
             continue
         if canon:
             seen.add(canon)
@@ -744,7 +832,7 @@ def fetch_upstream_source(
 def _is_upstream_direct_source(cfg: dict[str, Any]) -> bool:
     mode = str(cfg.get("mode") or "").strip()
     origin_type = str(cfg.get("origin_type") or "").strip()
-    return mode in UPSTREAM_MODES and (origin_type.startswith("direct") or mode in UPSTREAM_MODES)
+    return mode in UPSTREAM_MODES and origin_type.startswith("direct")
 
 
 def run_backfill(
@@ -800,6 +888,7 @@ def run_backfill(
                 limit=limit,
                 fetch_fn=fetch_fn,
                 db_path=db_path,
+                dry_run=dry_run,
             )
             per_source[key] = {
                 "fetched": len(items),

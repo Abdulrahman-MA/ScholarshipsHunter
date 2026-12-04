@@ -171,13 +171,15 @@
     "mode": "direct_html_index",
     "base_url": "https://www.ictp.it",
     "index_urls": [
-      "https://www.ictp.it/opportunity/postgraduate-diploma-programme",
+      "https://www.ictp.it/opportunity/ictp-postgraduate-diploma-programme",
       "https://www.ictp.it/home/education"
     ],
     "url_filter": [
       "/opportunity/",
-      "/home/education",
-      "/programme"
+      "/programme",
+      "/diploma",
+      "/phd",
+      "/master"
     ],
     "is_aggregator_host": false,
     "enabled": true,
@@ -200,12 +202,12 @@
       "/stipendium/datenbank/en/"
     ],
     "is_aggregator_host": false,
-    "enabled": true,
+    "enabled": false,
     "overlap_rate": 0.0,
     "duplicate_of": "",
     "unique_qualified_yield": 0,
     "median_lag_days": null,
-    "notes": ""
+    "notes": "Disabled: live HTTP 403 WAF on www2.daad.de scholarship database; requires API/browser feed"
   },
   "euraxess": {
     "key": "euraxess",
@@ -218,6 +220,13 @@
     ],
     "url_filter": [
       "/jobs/"
+    ],
+    "url_regex": "/jobs/\\d+",
+    "exclude_url_patterns": [
+      "/jobs/search",
+      "?sort[",
+      "sort[",
+      "f[0]="
     ],
     "is_aggregator_host": false,
     "enabled": true,

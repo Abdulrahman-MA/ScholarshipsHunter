@@ -17,6 +17,7 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__f
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
+from src.sources import registry
 from src.store import export_excel, identity, import_excel, writer
 
 from . import config
@@ -173,8 +174,8 @@ def _save_pending_csv(backup_path: str, df: pd.DataFrame) -> None:
                 pass
             print(f"Warning: quarantined unreadable pending_exports.csv to {corrupt}: {exc}")
     merged["_dedupe_key"] = merged.apply(_dedupe_key_for_series, axis=1)
-    merged.drop_duplicates(subset=["_dedupe_key"], keep="first", inplace=True)
-    merged.drop(columns=["_dedupe_key"], inplace=True)
+    merged = merged.drop_duplicates(subset=["_dedupe_key"], keep="first")
+    merged = merged.drop(columns=["_dedupe_key"])
     tmp_csv = f"{abs_backup}.{os.getpid()}.tmp"
     merged.to_csv(tmp_csv, index=False)
     os.replace(tmp_csv, abs_backup)
@@ -274,6 +275,13 @@ def export_to_excel(
         else:
             fields_str = str(fields_raw or "")
 
+        source_key = str(msg.get("source_key") or "").strip()
+        if not source_key and (msg.get("source") or msg.get("sender")):
+            source_key = registry.normalize_source_key(source)
+        source_url = str(msg.get("source_url") or msg.get("link") or "").strip()
+        official_url = str(msg.get("official_url") or msg.get("official_link") or "").strip()
+        published_at = str(msg.get("published_at") or "").strip()
+
         row = {
             "Category": opp.category,
             "Title": opp.opportunity_title,
@@ -290,6 +298,10 @@ def export_to_excel(
             "AI Rationale": opp.reasoning,
             "Deep Checked": deep_checked_val,
             "Status": status_val,
+            "source_key": source_key,
+            "source_url": source_url,
+            "official_url": official_url,
+            "published_at": published_at,
         }
         data.append(row)
 
@@ -310,8 +322,10 @@ def export_to_excel(
     pending_rows: list[dict[str, Any]] = []
     if os.path.exists(backup_path):
         try:
-            print("Found pending exports from a previous run. Merging them in...")
-            pending_rows = pd.read_csv(backup_path, keep_default_na=False).to_dict("records")
+            with queue_store.acquire_file_lock(backup_path + ".lock", timeout=30.0):
+                if os.path.exists(backup_path):
+                    print("Found pending exports from a previous run. Merging them in...")
+                    pending_rows = pd.read_csv(backup_path, keep_default_na=False).to_dict("records")
         except Exception as e:
             print(f"Warning: could not read pending_exports.csv: {e}")
 
@@ -347,14 +361,7 @@ def export_to_excel(
 
     max_retries = 3
     success = False
-    tmp_xlsx = abs_output + ".tmp.xlsx"
     for attempt in range(max_retries):
-        if os.path.exists(tmp_xlsx):
-            gc.collect()
-            try:
-                os.remove(tmp_xlsx)
-            except OSError:
-                pass
         try:
             if export_excel.export_projection(excel_path=abs_output, db_path=target_db):
                 success = True
@@ -365,15 +372,10 @@ def export_to_excel(
             if "At least one sheet must be visible" not in str(e):
                 print(f"Failed to write Excel workbook: {e}")
                 return False
-            gc.collect()
-            if os.path.exists(tmp_xlsx):
-                try:
-                    os.remove(tmp_xlsx)
-                except OSError:
-                    pass
         except Exception as e:
             print(f"Failed to write Excel workbook: {e}")
             return False
+        gc.collect()
 
         if attempt < max_retries - 1:
             print(
@@ -394,8 +396,10 @@ def export_to_excel(
 
     if success and os.path.exists(backup_path):
         try:
-            os.remove(backup_path)
-            print("Cleared pending backup queue.")
+            with queue_store.acquire_file_lock(backup_path + ".lock", timeout=30.0):
+                if os.path.exists(backup_path):
+                    os.remove(backup_path)
+                    print("Cleared pending backup queue.")
         except OSError:
             pass
 
