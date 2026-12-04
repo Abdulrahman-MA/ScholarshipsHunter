@@ -12,6 +12,14 @@ from typing import Any, Sequence
 from pydantic import BaseModel
 
 from src.ai.decisions import DecisionGate
+from src.ai.embed import (
+    DEFAULT_DIM,
+    build_embedding_index,
+    find_near_duplicates,
+    get_embedder,
+    render_near_duplicate_report,
+    semantic_search,
+)
 from src.ai.gold import (
     build_gold_v1_from_db,
     evaluate_gold_harness,
@@ -161,6 +169,94 @@ def _cmd_models(args: argparse.Namespace) -> int:
     return 0
 
 
+def _parse_item_types(raw_types: list[str] | None) -> list[str] | None:
+    if not raw_types:
+        return None
+    parsed: list[str] = []
+    for entry in raw_types:
+        for part in str(entry).split(","):
+            cleaned = part.strip()
+            if cleaned:
+                parsed.append(cleaned)
+    return parsed or None
+
+
+def _cmd_embed_build(args: argparse.Namespace) -> int:
+    embedder = get_embedder(model_id=args.model, backend=args.backend, dim=DEFAULT_DIM)
+    manifest = build_embedding_index(
+        db_path=args.db,
+        lake_dir=args.lake_dir,
+        model_id=args.model,
+        include_raw_documents=not args.no_raw,
+        include_profiles=not args.no_profiles,
+        embedder=embedder,
+    )
+    if args.json:
+        _print_json(manifest)
+    else:
+        print(f"Indexed {manifest['total_indexed']} items using {manifest['model_id']} (dim={manifest['dim']})")
+        print(f"Counts by type: {manifest['counts_by_type']}")
+        print(f"Parquet:  {manifest['parquet_path']}")
+        print(f"Manifest: {manifest['manifest_path']}")
+    return 0
+
+
+def _cmd_search(args: argparse.Namespace) -> int:
+    item_types = _parse_item_types(args.type)
+    embedder = get_embedder(model_id=args.model, backend=args.backend, dim=DEFAULT_DIM) if args.model or args.backend != "local" else None
+    hits = semantic_search(
+        query=args.query,
+        lake_dir=args.lake_dir,
+        item_types=item_types,
+        top_k=args.top_k,
+        model_id=args.model,
+        embedder=embedder,
+    )
+    if args.json:
+        _print_json(hits)
+    else:
+        if not hits:
+            print("No results found.")
+            return 0
+        for idx, hit in enumerate(hits, start=1):
+            print(
+                f"{idx}. [{hit['similarity']:.4f}] ({hit['item_type']}) "
+                f"{hit['title'] or hit['item_id']} "
+                f"[source={hit['source'] or '-'}, key={hit['canonical_key'] or '-'}]"
+            )
+    return 0
+
+
+def _cmd_near_dups(args: argparse.Namespace) -> int:
+    pairs = find_near_duplicates(
+        lake_dir=args.lake_dir,
+        threshold=args.threshold,
+        max_pairs=args.limit,
+        cross_source_only=args.cross_source,
+    )
+    stats = {
+        "threshold": args.threshold,
+        "limit": args.limit,
+        "cross_source_only": args.cross_source,
+        "pair_count": len(pairs),
+    }
+    report = render_near_duplicate_report(pairs, stats=stats)
+    if args.output:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(report, encoding="utf-8")
+    if args.json:
+        payload: dict[str, Any] = {"stats": stats, "pairs": pairs}
+        if args.output:
+            payload["output_path"] = str(args.output)
+        _print_json(payload)
+    else:
+        print(report)
+        if args.output:
+            print(f"\nReport written to {args.output}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m src.ai",
@@ -220,6 +316,59 @@ def build_parser() -> argparse.ArgumentParser:
     p_models.add_argument("--config", default=None, help="Optional path to config/models.yaml.")
     p_models.add_argument("--json", action="store_true", help="Emit JSON output.")
     p_models.set_defaults(func=_cmd_models)
+
+    p_embed_build = sub.add_parser("embed-build", help="Build Parquet embedding index from read-only SQLite.")
+    p_embed_build.add_argument("--db", default=None, help="Path to SQLite database.")
+    p_embed_build.add_argument("--lake-dir", default=None, help="Parquet lake directory.")
+    p_embed_build.add_argument("--model", default=None, help="Embedding model identifier.")
+    p_embed_build.add_argument(
+        "--backend",
+        default="local",
+        choices=("local", "ollama", "gemini"),
+        help="Embedding backend (default: local).",
+    )
+    p_embed_build.add_argument("--no-raw", action="store_true", help="Exclude raw_documents table.")
+    p_embed_build.add_argument("--no-profiles", action="store_true", help="Exclude profiles table.")
+    p_embed_build.add_argument("--json", action="store_true", help="Emit JSON output.")
+    p_embed_build.set_defaults(func=_cmd_embed_build)
+
+    p_search = sub.add_parser("search", help="Semantic search over embeddings.parquet via DuckDB.")
+    p_search.add_argument("--lake-dir", default=None, help="Parquet lake directory.")
+    p_search.add_argument("--query", required=True, help="Search query text.")
+    p_search.add_argument(
+        "--type",
+        action="append",
+        default=None,
+        help="Filter by item_type (repeatable or comma-separated, e.g. opportunity,profile).",
+    )
+    p_search.add_argument("--top-k", type=int, default=10, help="Maximum results to return (default: 10).")
+    p_search.add_argument("--model", default=None, help="Embedding model identifier.")
+    p_search.add_argument(
+        "--backend",
+        default="local",
+        choices=("local", "ollama", "gemini"),
+        help="Embedding backend (default: local).",
+    )
+    p_search.add_argument("--json", action="store_true", help="Emit JSON output.")
+    p_search.set_defaults(func=_cmd_search)
+
+    p_near_dups = sub.add_parser("near-dups", help="Find near-duplicate opportunities via DuckDB self-join.")
+    p_near_dups.add_argument("--lake-dir", default=None, help="Parquet lake directory.")
+    p_near_dups.add_argument(
+        "--threshold",
+        type=float,
+        default=0.88,
+        help="Cosine similarity threshold (default: 0.88).",
+    )
+    p_near_dups.add_argument("--limit", type=int, default=100, help="Max pairs to return (default: 100).")
+    p_near_dups.add_argument(
+        "--cross-source",
+        action="store_true",
+        help="Only return pairs from different sources.",
+    )
+    p_near_dups.add_argument("--output", default=None, help="Optional Markdown report output path.")
+    p_near_dups.add_argument("--json", action="store_true", help="Emit JSON output.")
+    p_near_dups.set_defaults(func=_cmd_near_dups)
 
     return parser
 
