@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import datetime as dt
 import json
 import re
 import sqlite3
@@ -114,6 +115,7 @@ def _load_dated_opportunities_readonly(
     db_path: str | Path | None = None,
     key_filter: str | None = None,
     limit: int = 25,
+    include_expired: bool = False,
 ) -> list[dict[str, Any]]:
     resolved = Path(db_path or getattr(config, "DB_FILE", None) or config.PROCESSED_SQLITE_DB)
     if not resolved.is_file():
@@ -128,6 +130,10 @@ def _load_dated_opportunities_readonly(
             SELECT *
             FROM opportunities
             WHERE COALESCE(archived, 0) = 0
+              AND LOWER(COALESCE(status, '')) NOT IN (
+                  'done', 'applied', 'completed', 'submitted',
+                  'delete', 'deleted', 'skip', 'skipped', 'dismiss', 'dismissed'
+              )
               AND deadline IS NOT NULL
               AND TRIM(deadline) != ''
             ORDER BY deadline ASC, canonical_key ASC
@@ -136,6 +142,7 @@ def _load_dated_opportunities_readonly(
     finally:
         conn.close()
 
+    today_iso = dt.date.today().isoformat()
     needle = (key_filter or "").strip().lower()
     matched: list[dict[str, Any]] = []
     for row in rows:
@@ -143,10 +150,12 @@ def _load_dated_opportunities_readonly(
         deadline = str(item.get("deadline") or "").strip()
         if not _DATE_YYYY_MM_DD_RE.match(deadline):
             continue
+        if not include_expired and deadline < today_iso:
+            continue
         if needle:
             haystack = " ".join(
                 str(item.get(col) or "")
-                for col in ("canonical_key", "title", "provider", "country", "url")
+                for col in ("canonical_key", "title", "web_source", "institution", "link", "canonical_url")
             ).lower()
             if needle not in haystack:
                 continue
@@ -329,18 +338,24 @@ def _cmd_ics(args: argparse.Namespace) -> int:
         db_path=args.db,
         key_filter=args.key,
         limit=args.limit,
+        include_expired=bool(getattr(args, "include_expired", False)),
     )
+    output_path = args.output or None
     result = export_ics_calendar(
         items,
-        output_path=args.output,
+        output_path=output_path,
         reminder_days=reminder_days,
     )
     if args.json:
+        serialized_result = _to_serializable(result)
+        if output_path and isinstance(serialized_result, dict) and "ics_text" in serialized_result:
+            ics_text = str(serialized_result.pop("ics_text") or "")
+            serialized_result["ics_bytes"] = len(ics_text.encode("utf-8"))
         payload: dict[str, Any] = {
             "count": len(items),
-            "output_path": str(args.output),
+            "output_path": str(output_path) if output_path else None,
             "reminder_days": list(reminder_days),
-            "result": _to_serializable(result),
+            "result": serialized_result,
         }
         _print_json(payload)
     else:
@@ -366,8 +381,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_review = sub.add_parser("review", help="Review an SOP/paper against a rubric and optional opportunity.")
     p_review.add_argument("--doc", default=None, help="Path to document file (pass '-' for stdin).")
     p_review.add_argument("--doc-text", default=None, help="Inline document text (pass '-' for stdin).")
-    p_review.add_argument("--opp", default=None, help="Path to opportunity text file.")
-    p_review.add_argument("--opp-text", default=None, help="Inline opportunity text.")
+    p_review.add_argument("--opp", default=None, help="Path to opportunity text file (pass '-' for stdin).")
+    p_review.add_argument("--opp-text", default=None, help="Inline opportunity text (pass '-' for stdin).")
     p_review.add_argument("--key", default=None, help="Opportunity canonical_key or query in SQLite store.")
     p_review.add_argument("--db", default=None, help="Path to SQLite database.")
     p_review.add_argument("--rubric", default="sop_review", help="Rubric name or path (default: sop_review).")
@@ -410,6 +425,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--output",
         default="data/reports/deadlines.ics",
         help="Output ICS file path (default: data/reports/deadlines.ics).",
+    )
+    p_ics.add_argument(
+        "--include-expired",
+        action="store_true",
+        help="Include past/expired dated deadlines (default: future/today only).",
     )
     p_ics.add_argument("--json", action="store_true", help="Emit JSON output.")
     p_ics.set_defaults(func=_cmd_ics)

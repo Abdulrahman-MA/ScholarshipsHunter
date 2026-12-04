@@ -319,7 +319,10 @@ _DOC_STIPEND_RE = re.compile(
     re.IGNORECASE,
 )
 _DOC_TRAVEL_RE = re.compile(
-    r"\b(?:airfare\s+(?:is\s+)?covered|travel\s+(?:costs?|expenses?)?\s*(?:are|is)?\s*covered|covers?\s+(?:round-trip\s+)?(?:airfare|travel|flights?)|includes?\s+(?:round-trip\s+)?(?:airfare|travel)|flight\s+(?:tickets?\s+)?(?:are|is)?\s*covered)\b",
+    r"\b(?:(?:(?:full|international|round[-\s]?trip|return)\s+){0,2}"
+    r"(?:airfare|travel(?:\s+(?:costs?|expenses?))?|flights?(?:\s+tickets?)?)\s+(?:(?:are|is)\s+)?(?<!\bnot\s)covered"
+    r"|(?<!\bnot\s)(?:covers?|includes?|provides?)\s+(?:(?:full|international|round[-\s]?trip|return)\s+){0,2}"
+    r"(?:airfare|travel(?:\s+(?:costs?|expenses?|allowance|support))?|flights?(?:\s+tickets?)?))\b",
     re.IGNORECASE,
 )
 
@@ -384,7 +387,16 @@ _DOC_ENGLISH_WAIVED_RE = re.compile(
     re.IGNORECASE,
 )
 _OPP_ENGLISH_REQUIRED_RE = re.compile(
-    r"\b(?:(?:IELTS|TOEFL|IELTS/TOEFL|IELTS\s+or\s+TOEFL|English\s+(?:proficiency\s+)?test)\s+(?:score\s+)?(?:is\s+|are\s+)?(?:required|mandatory)|requires?\s+(?:an?\s+)?(?:official\s+)?(?:IELTS|TOEFL)|must\s+submit\s+(?:an?\s+)?(?:IELTS|TOEFL)|minimum\s+(?:IELTS|TOEFL)\s+(?:score|band))\b",
+    r"\b(?:"
+    r"(?<!\bno\s)(?:minimum\s+)?(?:IELTS(?:\s*/\s*TOEFL|\s+or\s+TOEFL)?|TOEFL(?:\s*/\s*IELTS|\s+or\s+IELTS)?|English\s+(?:proficiency|language)(?:\s+test)?)"
+    r"(?:\s*\([^)]{1,40}\))?"
+    r"(?:\s+(?:iBT|PBT|Academic|scores?|band|level|test|certificate|of|at\s+least|minimum|min|>=|≥|\d+(?:\.\d+)?\+?)){0,5}"
+    r"\s+(?:(?:is|are)\s+)?(?<!\bnot\s)(?:required|mandatory)"
+    r"|(?<!\bnot\s)requires?\s+(?:an?\s+)?(?:official\s+)?(?:IELTS|TOEFL)"
+    r"|must\s+submit\s+(?:an?\s+)?(?:official\s+)?(?:IELTS|TOEFL)"
+    r"|(?<!\bno\s)minimum\s+(?:IELTS|TOEFL)\s+(?:(?:score|band)(?:\s+of\s+\d+(?:\.\d+)?)?|of\s+\d+(?:\.\d+)?)"
+    r"(?!\s+(?:is\s+|are\s+)?(?:waived|not\s+required|optional|exempt))"
+    r")\b",
     re.IGNORECASE,
 )
 _DOC_GRE_WAIVED_RE = re.compile(
@@ -428,15 +440,24 @@ _STIPEND_CONTEXT_RE = re.compile(
     re.IGNORECASE,
 )
 _CURRENCY_AMOUNT_RE = re.compile(
-    r"(?:(?P<sym_pre>[$€£])|(?P<code_pre>USD|EUR|GBP)\s*)"
+    r"(?:(?P<sym_pre>[$€£¥])|(?P<code_pre>USD|EUR|GBP|CHF|CAD|AUD|JPY)\s*)"
     r"(?P<amt1>\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)"
     r"(?:\s*(?P<period1>(?:/|per\s+)?(?:month|mo|year|yr|annum)|monthly|annually|yearly))?"
     r"|"
     r"(?P<amt2>\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*"
-    r"(?P<code_post>USD|EUR|GBP|euros?|dollars?|pounds?)"
+    r"(?P<code_post>USD|EUR|GBP|CHF|CAD|AUD|JPY|euros?|dollars?|pounds?|francs?|yen)"
     r"(?:\s*(?P<period2>(?:/|per\s+)?(?:month|mo|year|yr|annum)|monthly|annually|yearly))?",
     re.IGNORECASE,
 )
+_APPROX_FX_TO_USD: dict[str, float] = {
+    "USD": 1.0,
+    "EUR": 1.08,
+    "GBP": 1.27,
+    "CHF": 1.12,
+    "CAD": 0.74,
+    "AUD": 0.66,
+    "JPY": 0.0067,
+}
 
 
 def _normalize_degree_tag(raw: str | None) -> str | None:
@@ -476,6 +497,14 @@ def _normalize_currency(raw: str | None) -> str:
         return "EUR"
     if low in {"£", "gbp"} or low.startswith("pound"):
         return "GBP"
+    if low == "chf" or low.startswith("franc"):
+        return "CHF"
+    if low == "cad":
+        return "CAD"
+    if low == "aud":
+        return "AUD"
+    if low in {"¥", "jpy", "yen"}:
+        return "JPY"
     return "UNKNOWN"
 
 
@@ -562,6 +591,32 @@ def detect_unsupported_claims(
             )
         )
 
+    opp_has_deadline_ctx = bool(_DEADLINE_CONTEXT_RE.search(opportunity_text))
+    opp_features: list[dict[str, Any]] = []
+    for opp_sent in opp_sentences:
+        opp_deadlines = _extract_deadline_claims(opp_sent, is_document=False)
+        if not opp_deadlines and opp_has_deadline_ctx and _EXPLICIT_DATE_RE.search(opp_sent):
+            opp_deadlines = [
+                norm
+                for m in _EXPLICIT_DATE_RE.finditer(opp_sent)
+                if (norm := dates.normalize_deadline(m.group(0))) != "Unspecified"
+            ]
+        opp_features.append(
+            {
+                "sent": opp_sent,
+                "no_fund": bool(_OPP_NO_FUNDING_RE.search(opp_sent)),
+                "no_stipend": bool(_OPP_NO_STIPEND_RE.search(opp_sent)),
+                "no_travel": bool(_OPP_NO_TRAVEL_RE.search(opp_sent)),
+                "deadlines": opp_deadlines,
+                "masters_req": bool(_OPP_MASTERS_REQUIRED_RE.search(opp_sent)),
+                "nat_restricted": bool(_OPP_NATIONALITY_RESTRICTED_RE.search(opp_sent)),
+                "eng_req": bool(_OPP_ENGLISH_REQUIRED_RE.search(opp_sent)),
+                "gre_req": bool(_OPP_GRE_REQUIRED_RE.search(opp_sent)),
+                "durations": _extract_durations(opp_sent),
+                "amounts": _extract_stipend_amounts(opp_sent),
+            }
+        )
+
     for doc_sent in doc_sentences:
         doc_full_fund = bool(_DOC_FULL_FUNDING_RE.search(doc_sent))
         doc_stipend = bool(_DOC_STIPEND_RE.search(doc_sent))
@@ -579,11 +634,12 @@ def detect_unsupported_claims(
         )
         doc_amounts = _extract_stipend_amounts(doc_sent)
 
-        for opp_sent in opp_sentences:
+        for opp in opp_features:
+            opp_sent = opp["sent"]
             # 1. Funding contradictions
-            opp_no_fund = bool(_OPP_NO_FUNDING_RE.search(opp_sent))
-            opp_no_stipend = bool(_OPP_NO_STIPEND_RE.search(opp_sent))
-            opp_no_travel = bool(_OPP_NO_TRAVEL_RE.search(opp_sent))
+            opp_no_fund = opp["no_fund"]
+            opp_no_stipend = opp["no_stipend"]
+            opp_no_travel = opp["no_travel"]
 
             if (doc_full_fund and (opp_no_fund or opp_no_stipend or opp_no_travel)) or (
                 doc_stipend and (opp_no_fund or opp_no_stipend)
@@ -598,15 +654,8 @@ def detect_unsupported_claims(
 
             # 2. Deadline contradictions
             if doc_deadlines:
-                opp_deadlines = _extract_deadline_claims(opp_sent, is_document=False)
-                if not opp_deadlines and _EXPLICIT_DATE_RE.search(opp_sent) and _DEADLINE_CONTEXT_RE.search(opportunity_text):
-                    opp_deadlines = [
-                        dates.normalize_deadline(m.group(0))
-                        for m in _EXPLICIT_DATE_RE.finditer(opp_sent)
-                        if dates.normalize_deadline(m.group(0)) != "Unspecified"
-                    ]
                 for d_dl in doc_deadlines:
-                    for o_dl in opp_deadlines:
+                    for o_dl in opp["deadlines"]:
                         if d_dl != o_dl:
                             _add_flag(
                                 "deadline_contradiction",
@@ -617,7 +666,7 @@ def detect_unsupported_claims(
                             )
 
             # 3. Degree & nationality eligibility contradictions
-            if doc_bsc and _OPP_MASTERS_REQUIRED_RE.search(opp_sent):
+            if doc_bsc and opp["masters_req"]:
                 _add_flag(
                     "degree_eligibility_contradiction",
                     "high",
@@ -625,7 +674,7 @@ def detect_unsupported_claims(
                     opp_sent,
                     "Document claims direct eligibility with a B.Sc., whereas the opportunity requires a completed Master's degree.",
                 )
-            if doc_nat_open and _OPP_NATIONALITY_RESTRICTED_RE.search(opp_sent):
+            if doc_nat_open and opp["nat_restricted"]:
                 _add_flag(
                     "degree_eligibility_contradiction",
                     "high",
@@ -635,7 +684,7 @@ def detect_unsupported_claims(
                 )
 
             # 4. Test waiver contradictions
-            if doc_eng_waived and _OPP_ENGLISH_REQUIRED_RE.search(opp_sent):
+            if doc_eng_waived and opp["eng_req"]:
                 _add_flag(
                     "test_waiver_contradiction",
                     "high",
@@ -643,7 +692,7 @@ def detect_unsupported_claims(
                     opp_sent,
                     "Document claims an English proficiency test waiver, whereas the opportunity explicitly requires IELTS/TOEFL.",
                 )
-            if doc_gre_waived and _OPP_GRE_REQUIRED_RE.search(opp_sent):
+            if doc_gre_waived and opp["gre_req"]:
                 _add_flag(
                     "test_waiver_contradiction",
                     "medium",
@@ -654,9 +703,8 @@ def detect_unsupported_claims(
 
             # 5. Duration & stipend contradictions
             if doc_durations:
-                opp_durations = _extract_durations(opp_sent)
                 for d_months, d_deg, d_raw in doc_durations:
-                    for o_months, o_deg, o_raw in opp_durations:
+                    for o_months, o_deg, o_raw in opp["durations"]:
                         if d_deg and o_deg and d_deg != o_deg and "program" not in {d_deg, o_deg}:
                             continue
                         if d_months != o_months:
@@ -669,14 +717,25 @@ def detect_unsupported_claims(
                             )
 
             if doc_amounts:
-                opp_amounts = _extract_stipend_amounts(opp_sent)
                 for d_amt, d_cur, d_per, d_raw in doc_amounts:
-                    for o_amt, o_cur, o_per, o_raw in opp_amounts:
+                    for o_amt, o_cur, o_per, o_raw in opp["amounts"]:
                         if d_per != o_per and "unspecified" in {d_per, o_per}:
                             continue
                         same_or_unknown_cur = d_cur == o_cur or "UNKNOWN" in {d_cur, o_cur}
-                        rel_diff = abs(d_amt - o_amt) / max(d_amt, o_amt, 1.0)
-                        if (same_or_unknown_cur and rel_diff > 0.05) or (not same_or_unknown_cur and rel_diff > 0.05):
+                        if same_or_unknown_cur:
+                            rel_diff = abs(d_amt - o_amt) / max(d_amt, o_amt, 1.0)
+                            is_contradiction = rel_diff > 0.05
+                        else:
+                            d_rate = _APPROX_FX_TO_USD.get(d_cur)
+                            o_rate = _APPROX_FX_TO_USD.get(o_cur)
+                            if d_rate is not None and o_rate is not None:
+                                d_usd = d_amt * d_rate
+                                o_usd = o_amt * o_rate
+                                rel_diff = abs(d_usd - o_usd) / max(d_usd, o_usd, 1.0)
+                                is_contradiction = rel_diff > 0.15
+                            else:
+                                is_contradiction = False
+                        if is_contradiction:
                             _add_flag(
                                 "duration_stipend_contradiction",
                                 "medium",

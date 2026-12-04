@@ -11,13 +11,15 @@ if hasattr(sys.stdout, "reconfigure"):
         pass
 
 SRC_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR = os.path.dirname(SRC_DIR)
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
 from core import config, exporter, http_client, portal_sources, queue_store
 from core import dates as dates
 from core.matcher import evaluate_opportunity
-import telemetry
 from pipeline.evaluate import TRANSIENT_ERROR_TOKENS as TRANSIENT_ERROR_TOKENS
 from pipeline.evaluate import evaluate_backlog
 from pipeline.persist import (
@@ -26,6 +28,7 @@ from pipeline.persist import (
     flush_evaluated_batch,
     is_aggregator_url,
 )
+from src import telemetry
 
 
 def _is_aggregator_url(url: str) -> bool:
@@ -54,6 +57,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="ScholarshipsHunter Portal & Backlog Evaluator")
     parser.add_argument("--mode", type=str, choices=["backlog", "portals"], default="backlog", help="Execution mode")
     parser.add_argument("--limit", type=int, default=0, help="Maximum number of backlog items to evaluate (0 = all)")
+    parser.add_argument(
+        "--tiered",
+        action="store_true",
+        help="Enable System-1 decision gate and fast/strong tiered extraction.",
+    )
     args = parser.parse_args()
 
     with telemetry.RunRecorder(f"main:{args.mode}") as recorder:
@@ -80,18 +88,21 @@ def main() -> int:
                 recorder.set_exit_code(harvest_proc.returncode)
                 return harvest_proc.returncode
 
-        result = evaluate_backlog(
-            limit=args.limit,
-            sleep_s=2.0,
-            flush_size=5,
-            evaluate_fn=evaluate_opportunity,
-            sleep_fn=time.sleep,
-            fetch_fn=http_client.fetch_url,
-            cfg=config,
-            qs_mod=queue_store,
-            exp_mod=exporter,
-            recorder=recorder,
-        )
+        eval_kwargs = {
+            "limit": args.limit,
+            "sleep_s": 2.0,
+            "flush_size": 5,
+            "evaluate_fn": evaluate_opportunity,
+            "sleep_fn": time.sleep,
+            "fetch_fn": http_client.fetch_url,
+            "cfg": config,
+            "qs_mod": queue_store,
+            "exp_mod": exporter,
+            "recorder": recorder,
+        }
+        if args.tiered:
+            eval_kwargs["use_decision_gate"] = True
+        result = evaluate_backlog(**eval_kwargs)
 
         if isinstance(result, dict):
             if result.get("exit_code") is not None:

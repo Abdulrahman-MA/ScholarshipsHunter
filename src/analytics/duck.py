@@ -73,7 +73,7 @@ def mart_source_funnel(lake_dir: str | Path | None = None) -> list[dict[str, Any
                 CAST(SUM(CASE WHEN COALESCE(archived, 0) = 1 THEN 1 ELSE 0 END) AS BIGINT) AS archived_count,
                 ROUND(AVG(CAST(match_score AS DOUBLE)), 2) AS avg_score,
                 CAST(SUM(CASE WHEN match_score IS NOT NULL AND match_score >= 70 THEN 1 ELSE 0 END) AS BIGINT) AS qualified_count,
-                CAST(SUM(CASE WHEN LOWER(TRIM(COALESCE(status, ''))) IN ('done', 'applied') THEN 1 ELSE 0 END) AS BIGINT) AS done_applied_count
+                CAST(SUM(CASE WHEN LOWER(TRIM(COALESCE(status, ''))) IN ('done', 'applied', 'completed', 'submitted') THEN 1 ELSE 0 END) AS BIGINT) AS done_applied_count
             FROM opportunities
             GROUP BY 1
             ORDER BY total_opportunities DESC, qualified_count DESC, source ASC
@@ -301,7 +301,7 @@ def mart_dup_rate(lake_dir: str | Path | None = None) -> list[dict[str, Any]]:
                 SELECT
                     source,
                     CAST(COUNT(*) AS BIGINT) AS queue_total,
-                    CAST(SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END) AS BIGINT) AS queue_done,
+                    CAST(SUM(CASE WHEN LOWER(COALESCE(status, '')) IN ('done', 'acked') THEN 1 ELSE 0 END) AS BIGINT) AS queue_done,
                     CAST(SUM(CASE WHEN status IN ('failed', 'dead') THEN 1 ELSE 0 END) AS BIGINT) AS queue_failed
                 FROM q_norm
                 GROUP BY source

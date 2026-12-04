@@ -12,14 +12,16 @@ if hasattr(sys.stdout, "reconfigure"):
 
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 SRC_DIR = os.path.join(ROOT_DIR, "src")
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
 from core import config, matcher, queue_store
-import telemetry
 from pipeline.evaluate import has_ai_backend
 from pipeline.ingest import run_ingest, run_pipeline
 from pipeline.ingest import stream_output as stream_output
+from src import telemetry
 
 PIPELINE_TIMEOUT_S = int(os.getenv("HUNTER_PIPELINE_TIMEOUT_S", "900"))
 STREAM_LIMIT = 1024 * 1024  # 1 MiB line limit for verbose subprocess logs

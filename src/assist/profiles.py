@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import sqlite3
 from typing import Any
 
@@ -22,11 +23,34 @@ FORBIDDEN_CREDENTIAL_KEYS: frozenset[str] = frozenset(
         "cookie",
         "api_key",
         "apikey",
+        "private_key",
         "auth_token",
         "credit_card",
         "ssn",
         "passport_number",
     }
+)
+
+_FORBIDDEN_KEY_SUBSTRINGS: tuple[str, ...] = (
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "cookie",
+    "api_key",
+    "apikey",
+    "private_key",
+    "auth_token",
+    "credit_card",
+    "ssn",
+    "passport_number",
+)
+
+_FORBIDDEN_VALUE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"(?:^|[\s\"'=:,;({\[])gsk_[A-Za-z0-9_-]{4,}"),
+    re.compile(r"(?:^|[\s\"'=:,;({\[])AIza[A-Za-z0-9_-]{4,}"),
+    re.compile(r"(?:^|[\s\"'=:,;({\[])sk-[A-Za-z0-9_-]{4,}"),
+    re.compile(r"(?:^|[\s\"'=:,;({\[])Bearer\s+[A-Za-z0-9._~+/=-]{4,}"),
 )
 
 _SUPPORTED_EXTENSIONS: tuple[str, ...] = (".yaml", ".yml", ".json")
@@ -37,12 +61,12 @@ def _normalize_key_name(key: Any) -> str:
 
 
 def _assert_no_forbidden_keys(payload: Any, path: str = "") -> None:
-    """Reject credential, secret, or sensitive PII keys anywhere in a profile structure."""
+    """Reject credential, secret, or sensitive PII keys and API key values anywhere in a profile structure."""
     if isinstance(payload, dict):
         for raw_key, value in payload.items():
             norm = _normalize_key_name(raw_key)
             key_path = f"{path}.{raw_key}" if path else str(raw_key)
-            if norm in FORBIDDEN_CREDENTIAL_KEYS:
+            if norm in FORBIDDEN_CREDENTIAL_KEYS or any(sub in norm for sub in _FORBIDDEN_KEY_SUBSTRINGS):
                 raise ValueError(
                     f"Forbidden credential or sensitive key '{key_path}' is not allowed in applicant profiles"
                 )
@@ -50,6 +74,13 @@ def _assert_no_forbidden_keys(payload: Any, path: str = "") -> None:
     elif isinstance(payload, (list, tuple)):
         for idx, item in enumerate(payload):
             _assert_no_forbidden_keys(item, path=f"{path}[{idx}]")
+    elif isinstance(payload, str):
+        for pat in _FORBIDDEN_VALUE_PATTERNS:
+            if pat.search(payload):
+                raise ValueError(
+                    f"Forbidden credential value detected at '{path or 'profile'}': "
+                    "API keys and bearer tokens are not allowed in applicant profiles"
+                )
 
 
 def _strip_string_list(values: list[str] | tuple[str, ...] | None) -> list[str]:

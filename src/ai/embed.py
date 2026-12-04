@@ -18,8 +18,10 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import tempfile
 from typing import Any
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import duckdb
@@ -160,6 +162,8 @@ def _hash_feature(feature: str, dim: int) -> tuple[int, float]:
 class LocalSemanticEmbedder:
     """Deterministic pure-Python dense embedder via feature hashing & synonyms."""
 
+    backend: str = "local"
+
     def __init__(
         self,
         model_id: str = DEFAULT_MODEL_ID,
@@ -257,8 +261,18 @@ def _call_injected_embed_fn(
     return out
 
 
+def _validate_http_url(url: str) -> str:
+    """Ensure outbound urllib requests only use http or https schemes."""
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"Unsupported or invalid HTTP URL scheme: {parsed.scheme!r}")
+    return url
+
+
 class OllamaEmbedder:
     """Embedding client backed by a local Ollama HTTP server or injected function."""
+
+    backend: str = "ollama"
 
     def __init__(
         self,
@@ -281,9 +295,10 @@ class OllamaEmbedder:
             self.dim = len(vec)
             return vec
 
+        url = _validate_http_url(f"{self.endpoint}/api/embeddings")
         payload = json.dumps({"model": self.model_id, "prompt": text}).encode("utf-8")
         req = urllib.request.Request(
-            f"{self.endpoint}/api/embeddings",
+            url,
             data=payload,
             headers={"Content-Type": "application/json"},
             method="POST",
@@ -316,6 +331,8 @@ class OllamaEmbedder:
 class GeminiEmbedder:
     """Embedding client backed by Google Gemini Embeddings API or injected function."""
 
+    backend: str = "gemini"
+
     def __init__(
         self,
         model_id: str = "text-embedding-004",
@@ -340,22 +357,25 @@ class GeminiEmbedder:
             raise RuntimeError("GEMINI_API_KEY or GOOGLE_API_KEY must be set for GeminiEmbedder.")
 
         model_path = self.model_id if self.model_id.startswith("models/") else f"models/{self.model_id}"
-        url = (
+        url = _validate_http_url(
             f"https://generativelanguage.googleapis.com/v1beta/{model_path}:embedContent"
-            f"?key={self.api_key}"
         )
         payload = json.dumps({"content": {"parts": [{"text": text}]}}).encode("utf-8")
         req = urllib.request.Request(
             url,
             data=payload,
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": self.api_key,
+            },
             method="POST",
         )
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
         except urllib.error.URLError as exc:
-            raise RuntimeError(f"Gemini embedding request failed: {exc}") from exc
+            err_msg = str(exc).replace(self.api_key, "[REDACTED]")
+            raise RuntimeError(f"Gemini embedding request failed: {err_msg}") from exc
 
         raw_vec = (body.get("embedding") or {}).get("values")
         if not isinstance(raw_vec, list) or not raw_vec:
@@ -409,13 +429,35 @@ def _embeddings_schema(dim: int) -> pa.Schema:
     )
 
 
+def _infer_embedder_backend(embedder: Any, fallback: str = "local") -> str:
+    explicit = getattr(embedder, "backend", None)
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip().lower()
+    if isinstance(embedder, OllamaEmbedder):
+        return "ollama"
+    if isinstance(embedder, GeminiEmbedder):
+        return "gemini"
+    if isinstance(embedder, LocalSemanticEmbedder):
+        return "local"
+    return (fallback or "local").strip().lower()
+
+
 def _write_parquet_atomic(table: pa.Table, final_path: Path) -> None:
-    tmp_path = final_path.with_name(f"{final_path.name}.tmp")
+    final_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
     try:
+        with tempfile.NamedTemporaryFile(
+            dir=str(final_path.parent),
+            prefix=f".{final_path.stem}_",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp:
+            tmp_path = Path(tmp.name)
         pq.write_table(table, tmp_path)
         os.replace(tmp_path, final_path)
+        tmp_path = None
     finally:
-        if tmp_path.exists():
+        if tmp_path is not None and tmp_path.exists():
             try:
                 tmp_path.unlink()
             except OSError:
@@ -423,12 +465,25 @@ def _write_parquet_atomic(table: pa.Table, final_path: Path) -> None:
 
 
 def _write_json_atomic(payload: dict[str, Any], final_path: Path) -> None:
-    tmp_path = final_path.with_name(f"{final_path.name}.tmp")
+    final_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
     try:
-        tmp_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=str(final_path.parent),
+            prefix=f".{final_path.stem}_",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+            tmp.write(json.dumps(payload, indent=2, ensure_ascii=False))
+            tmp.flush()
+            os.fsync(tmp.fileno())
         os.replace(tmp_path, final_path)
+        tmp_path = None
     finally:
-        if tmp_path.exists():
+        if tmp_path is not None and tmp_path.exists():
             try:
                 tmp_path.unlink()
             except OSError:
@@ -439,7 +494,20 @@ def _connect_readonly(db_path: Path) -> sqlite3.Connection:
     uri = f"{db_path.resolve().as_uri()}?mode=ro"
     conn = sqlite3.connect(uri, uri=True, timeout=30.0)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA query_only=ON;")
     return conn
+
+
+def _pick_col(cols: set[str], candidates: Sequence[str], alias: str) -> str:
+    """Select the first available non-empty column from candidates, aliased as `alias`."""
+    present = [c for c in candidates if c in cols]
+    if not present:
+        return f"'' AS {alias}"
+    if len(present) == 1:
+        col = present[0]
+        return col if col == alias else f"{col} AS {alias}"
+    exprs = [f"NULLIF(TRIM(CAST({c} AS TEXT)), '')" for c in present]
+    return f"COALESCE({', '.join(exprs)}, '') AS {alias}"
 
 
 def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
@@ -559,10 +627,11 @@ def _collect_records_from_db(
         if include_profiles:
             prof_cols = _table_columns(conn, "profiles")
             if prof_cols:
-                wanted = ["id", "name", "profile_text", "constraints_json"]
                 select_exprs = [
-                    c if c in prof_cols else f"'' AS {c}"
-                    for c in wanted
+                    _pick_col(prof_cols, ("profile_id", "id"), "id"),
+                    _pick_col(prof_cols, ("name",), "name"),
+                    _pick_col(prof_cols, ("profile_text",), "profile_text"),
+                    _pick_col(prof_cols, ("constraints_json",), "constraints_json"),
                 ]
                 rows = conn.execute(f"SELECT {', '.join(select_exprs)} FROM profiles").fetchall()
                 for row in rows:
@@ -596,13 +665,23 @@ def build_embedding_index(
     include_raw_documents: bool = True,
     include_profiles: bool = True,
     embedder: Any = None,
+    backend: str | None = None,
 ) -> dict[str, Any]:
     """Build `embeddings.parquet` and `embeddings.manifest.json` from read-only SQLite."""
     resolved_db = Path(resolve_db_path(db_path))
     target_lake = resolve_lake_dir(lake_dir)
     target_lake.mkdir(parents=True, exist_ok=True)
 
-    active_embedder = embedder or get_embedder(model_id=model_id, backend="local")
+    if embedder is not None:
+        active_embedder = embedder
+        effective_backend = (
+            backend.strip().lower()
+            if isinstance(backend, str) and backend.strip()
+            else _infer_embedder_backend(active_embedder)
+        )
+    else:
+        effective_backend = (backend or "local").strip().lower() or "local"
+        active_embedder = get_embedder(model_id=model_id, backend=effective_backend)
     effective_model_id = str(getattr(active_embedder, "model_id", None) or model_id or DEFAULT_MODEL_ID)
 
     records = _collect_records_from_db(
@@ -653,6 +732,7 @@ def build_embedding_index(
     _write_parquet_atomic(pa_table, parquet_path)
 
     manifest: dict[str, Any] = {
+        "backend": effective_backend,
         "model_id": effective_model_id,
         "dim": dim,
         "total_indexed": pa_table.num_rows,
@@ -692,6 +772,7 @@ def semantic_search(
     top_k: int = 10,
     model_id: str | None = None,
     embedder: Any = None,
+    backend: str | None = None,
 ) -> list[dict[str, Any]]:
     """Query `embeddings.parquet` using DuckDB cosine similarity."""
     target_lake = resolve_lake_dir(lake_dir)
@@ -705,13 +786,15 @@ def semantic_search(
     manifest = _load_manifest(target_lake)
     manifest_dim = manifest.get("dim")
     manifest_model = manifest.get("model_id")
+    manifest_backend = manifest.get("backend")
+    effective_backend = str(backend or manifest_backend or "local").strip().lower() or "local"
 
     con = duckdb.connect(":memory:")
     try:
         dim = int(manifest_dim) if manifest_dim else _infer_parquet_dim(con, parquet_path)
         active_embedder = embedder or get_embedder(
             model_id=model_id or manifest_model or DEFAULT_MODEL_ID,
-            backend="local",
+            backend=effective_backend,
             dim=dim,
         )
         query_vec = [float(x) for x in active_embedder.embed_text(query)]

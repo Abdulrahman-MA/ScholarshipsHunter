@@ -6,6 +6,7 @@ import inspect
 import json
 import os
 import time
+from urllib.parse import urlparse
 import urllib.request
 from typing import Any, Callable, Literal, Optional, Tuple
 
@@ -275,6 +276,10 @@ def _extract_with_ollama_model(
     model_name: str,
     endpoint: str,
 ) -> Tuple[Optional[matcher.OpportunityExtraction], Optional[str]]:
+    parsed = urlparse(endpoint)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"Unsupported or invalid HTTP URL scheme: {parsed.scheme!r}")
+
     payload = {
         "model": model_name,
         "messages": [{"role": "user", "content": prompt}],

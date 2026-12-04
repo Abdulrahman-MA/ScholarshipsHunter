@@ -230,6 +230,10 @@ def _http_post_json(
     if post_fn is not None:
         return _call_post_fn(post_fn, url, payload, headers, timeout_s)
 
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"Unsupported or invalid HTTP URL scheme: {parsed.scheme!r}")
+
     body = json.dumps(payload).encode("utf-8")
     req = Request(url, data=body, headers=headers, method="POST")
     try:
@@ -843,17 +847,53 @@ class CalibratedLocalDecisionClient:
         )
 
 
-def _fast_tcp_reachable(endpoint: str, timeout_s: float = 0.05) -> bool:
+_LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
+_TCP_PROBE_CACHE: dict[tuple[str, int], tuple[float, bool]] = {}
+_TCP_PROBE_CACHE_TTL_S: float = 60.0
+_LOOPBACK_PROBE_TIMEOUT_S: float = 0.05
+_REMOTE_PROBE_TIMEOUT_S: float = 1.5
+
+
+def _default_probe_timeout(host: str) -> float:
+    if host.strip().lower() in _LOOPBACK_HOSTS:
+        return _LOOPBACK_PROBE_TIMEOUT_S
+    return _REMOTE_PROBE_TIMEOUT_S
+
+
+def _fast_tcp_reachable(
+    endpoint: str,
+    timeout_s: float | None = None,
+    cache_ttl_s: float = _TCP_PROBE_CACHE_TTL_S,
+) -> bool:
     parsed = urlparse(endpoint)
+    if parsed.scheme not in ("http", "https"):
+        return False
     host = parsed.hostname
     if not host:
         return False
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    cache_key = (host.lower(), int(port))
+    now = time.monotonic()
+
+    if cache_ttl_s > 0.0:
+        cached = _TCP_PROBE_CACHE.get(cache_key)
+        if cached is not None and (now - cached[0]) < cache_ttl_s:
+            return cached[1]
+
+    effective_timeout = (
+        max(0.02, float(timeout_s))
+        if timeout_s is not None
+        else _default_probe_timeout(host)
+    )
     try:
-        with socket.create_connection((host, port), timeout=max(0.02, float(timeout_s))):
-            return True
+        with socket.create_connection((host, port), timeout=effective_timeout):
+            reachable = True
     except OSError:
-        return False
+        reachable = False
+
+    if cache_ttl_s > 0.0:
+        _TCP_PROBE_CACHE[cache_key] = (now, reachable)
+    return reachable
 
 
 def _combine_second_opinion(
@@ -945,7 +985,7 @@ class DecisionGate:
             return None
 
         endpoint = spec.resolved_endpoint()
-        if not endpoint or not _fast_tcp_reachable(endpoint, timeout_s=0.05):
+        if not endpoint or not _fast_tcp_reachable(endpoint):
             return None
 
         if spec.backend == "laya_http":

@@ -46,7 +46,10 @@ def _cmd_evaluate(args: argparse.Namespace, recorder: telemetry.RunRecorder) -> 
         print("[Mode: portals] Harvesting portal feeds before evaluation...")
         harvest_res = ingest.run_ingest(sources=["portal_feeds"], recorder=recorder)
         if int(harvest_res["exit_code"]) != 0:
-            print(f"[!] Portal harvest failed with exit code {harvest_res['exit_code']}")
+            print(
+                f"[!] Portal harvest failed with exit code {harvest_res['exit_code']}",
+                file=sys.stderr,
+            )
             return int(harvest_res["exit_code"])
 
     eval_kwargs: dict[str, object] = {
@@ -100,7 +103,13 @@ def _cmd_run_all(args: argparse.Namespace, recorder: telemetry.RunRecorder) -> i
                 f"\n[Orchestrator] Evaluating {len(pending)} queued item(s)...",
                 flush=True,
             )
-            eval_res = evaluate.evaluate_backlog(limit=args.limit, recorder=recorder)
+            eval_kwargs: dict[str, object] = {
+                "limit": args.limit,
+                "recorder": recorder,
+            }
+            if getattr(args, "tiered", False):
+                eval_kwargs["use_decision_gate"] = True
+            eval_res = evaluate.evaluate_backlog(**eval_kwargs)
             if int(eval_res["exit_code"]) != 0:
                 had_failure = True
         else:
@@ -181,36 +190,14 @@ def _cmd_clean(args: argparse.Namespace, _recorder: telemetry.RunRecorder) -> in
         return 1
 
 
-def _cmd_analytics(args: argparse.Namespace, _recorder: telemetry.RunRecorder) -> int:
-    from src.analytics import cli as analytics_cli
-
-    return int(analytics_cli.main(list(args.argv)))
-
-
-def _cmd_sources(args: argparse.Namespace, _recorder: telemetry.RunRecorder) -> int:
-    from src.sources import cli as sources_cli
-
-    return int(sources_cli.main(list(args.argv)))
-
-
-def _cmd_ai(args: argparse.Namespace, _recorder: telemetry.RunRecorder) -> int:
-    from src.ai import cli as ai_cli
-
-    return int(ai_cli.main(list(args.argv)))
-
-
-def _cmd_assist(args: argparse.Namespace, _recorder: telemetry.RunRecorder) -> int:
-    from src.assist import cli as assist_cli
-
-    return int(assist_cli.main(list(args.argv)))
-
-
 def _cmd_baseline(args: argparse.Namespace, _recorder: telemetry.RunRecorder) -> int:
     if args.output:
         summary = telemetry.write_baseline_report(
             args.output,
             db_path=args.db,
             telemetry_path=args.telemetry,
+            include_lake=not args.no_lake,
+            include_excel_projection=not args.no_excel,
         )
     else:
         summary = telemetry.measure_live_baseline(
@@ -227,12 +214,6 @@ def _cmd_baseline(args: argparse.Namespace, _recorder: telemetry.RunRecorder) ->
         if args.output:
             print(f"Baseline report written to: {args.output}")
     return 0
-
-
-def _cmd_desktop(args: argparse.Namespace, _recorder: telemetry.RunRecorder) -> int:
-    from src.desktop import __main__ as desktop_main
-
-    return int(desktop_main.main(list(args.argv)))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -312,6 +293,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Run Stage 5 Excel projection + Parquet lake export at the end.",
     )
+    p_run_all.add_argument(
+        "--tiered",
+        action="store_true",
+        help="Enable System-1 decision gate and fast/strong tiered extraction.",
+    )
     p_run_all.set_defaults(func=_cmd_run_all)
 
     p_clean = sub.add_parser("clean", help="Clean expired/red rows and archive Done/Applied opportunities.")
@@ -328,7 +314,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Forward subcommands to DuckDB/Parquet analytics CLI (src.analytics.cli).",
     )
     p_analytics.add_argument("argv", nargs=argparse.REMAINDER)
-    p_analytics.set_defaults(func=_cmd_analytics)
 
     p_sources = sub.add_parser(
         "sources",
@@ -336,15 +321,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Forward subcommands to source registry & provenance CLI (src.sources.cli).",
     )
     p_sources.add_argument("argv", nargs=argparse.REMAINDER)
-    p_sources.set_defaults(func=_cmd_sources)
 
     p_ai = sub.add_parser(
         "ai",
         add_help=False,
-        help="Forward subcommands to System-1 decision, registry & gold-eval CLI (src.ai.cli).",
+        help="System-1 decisions, model registry, gold-set eval, and embeddings/search",
     )
     p_ai.add_argument("argv", nargs=argparse.REMAINDER)
-    p_ai.set_defaults(func=_cmd_ai)
 
     p_assist = sub.add_parser(
         "assist",
@@ -352,7 +335,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Forward subcommands to paper/SOP review, profiles, checklist & ICS CLI (src.assist.cli).",
     )
     p_assist.add_argument("argv", nargs=argparse.REMAINDER)
-    p_assist.set_defaults(func=_cmd_assist)
 
     p_baseline = sub.add_parser("baseline", help="Measure live baseline metrics and write/print report.")
     p_baseline.add_argument("--db", default=None, help="Path to SQLite database.")
@@ -369,7 +351,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Launch the desktop UI (src.desktop.__main__).",
     )
     p_desktop.add_argument("argv", nargs=argparse.REMAINDER)
-    p_desktop.set_defaults(func=_cmd_desktop)
 
     return parser
 

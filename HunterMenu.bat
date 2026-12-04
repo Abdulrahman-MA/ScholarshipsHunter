@@ -1,4 +1,5 @@
 @echo off
+cd /d "%~dp0"
 TITLE Scholarships Hunter - Interactive Menu
 COLOR 0A
 

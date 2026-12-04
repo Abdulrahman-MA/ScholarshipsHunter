@@ -446,68 +446,84 @@ def measure_live_baseline(
 
     if db_exists:
         t0 = time.perf_counter()
-        core_store.init_store(resolved_db)
-        conn = sqlite3.connect(resolved_db, timeout=30.0)
+        if resolved_db == ":memory:":
+            conn = sqlite3.connect(":memory:", timeout=30.0)
+        else:
+            db_uri = f"{Path(resolved_db).resolve().as_uri()}?mode=ro"
+            conn = sqlite3.connect(db_uri, uri=True, timeout=30.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA query_only=ON;")
         conn.execute("PRAGMA busy_timeout=30000;")
         try:
-            opp_row = conn.execute(
-                """
-                SELECT
-                    COUNT(*) AS total_opportunities,
-                    SUM(CASE WHEN COALESCE(archived, 0) = 0 THEN 1 ELSE 0 END) AS active_opportunities,
-                    SUM(CASE WHEN COALESCE(archived, 0) = 1 THEN 1 ELSE 0 END) AS archived_opportunities
-                FROM opportunities
-                """
-            ).fetchone()
-            if opp_row is not None:
-                total_opportunities = int(opp_row["total_opportunities"] or 0)
-                active_opportunities = int(opp_row["active_opportunities"] or 0)
-                archived_opportunities = int(opp_row["archived_opportunities"] or 0)
+            existing_tables = {
+                str(r[0])
+                for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            if "opportunities" in existing_tables:
+                opp_row = conn.execute(
+                    """
+                    SELECT
+                        COUNT(*) AS total_opportunities,
+                        SUM(CASE WHEN COALESCE(archived, 0) = 0 THEN 1 ELSE 0 END) AS active_opportunities,
+                        SUM(CASE WHEN COALESCE(archived, 0) = 1 THEN 1 ELSE 0 END) AS archived_opportunities
+                    FROM opportunities
+                    """
+                ).fetchone()
+                if opp_row is not None:
+                    total_opportunities = int(opp_row["total_opportunities"] or 0)
+                    active_opportunities = int(opp_row["active_opportunities"] or 0)
+                    archived_opportunities = int(opp_row["archived_opportunities"] or 0)
 
-            evaluations_count = int(
-                conn.execute("SELECT COUNT(*) FROM evaluations").fetchone()[0]
-            )
-            processed_hashes_count = int(
-                conn.execute("SELECT COUNT(*) FROM processed_hashes").fetchone()[0]
-            )
-            suppressed_hashes_count = int(
-                conn.execute("SELECT COUNT(*) FROM suppressed_hashes").fetchone()[0]
-            )
-
-            for q_row in conn.execute(
-                """
-                SELECT
-                    COALESCE(NULLIF(TRIM(status), ''), 'unknown') AS status,
-                    COUNT(*) AS cnt
-                FROM ingest_queue
-                GROUP BY 1
-                ORDER BY 1 ASC
-                """
-            ).fetchall():
-                queue_stats[str(q_row["status"])] = int(q_row["cnt"])
-
-            for s_row in conn.execute(
-                """
-                SELECT
-                    COALESCE(NULLIF(TRIM(web_source), ''), 'Unknown') AS source,
-                    COUNT(*) AS total_items,
-                    SUM(CASE WHEN match_score IS NOT NULL AND match_score >= 70 THEN 1 ELSE 0 END) AS qualified_items,
-                    ROUND(AVG(CAST(match_score AS REAL)), 2) AS avg_score
-                FROM opportunities
-                GROUP BY 1
-                ORDER BY total_items DESC, qualified_items DESC, source ASC
-                """
-            ).fetchall():
-                avg_val = s_row["avg_score"]
-                source_yield.append(
-                    {
-                        "source": str(s_row["source"]),
-                        "total_items": int(s_row["total_items"] or 0),
-                        "qualified_items": int(s_row["qualified_items"] or 0),
-                        "avg_score": round(float(avg_val), 2) if avg_val is not None else None,
-                    }
+            if "evaluations" in existing_tables:
+                evaluations_count = int(
+                    conn.execute("SELECT COUNT(*) FROM evaluations").fetchone()[0]
                 )
+            if "processed_hashes" in existing_tables:
+                processed_hashes_count = int(
+                    conn.execute("SELECT COUNT(*) FROM processed_hashes").fetchone()[0]
+                )
+            if "suppressed_hashes" in existing_tables:
+                suppressed_hashes_count = int(
+                    conn.execute("SELECT COUNT(*) FROM suppressed_hashes").fetchone()[0]
+                )
+
+            if "ingest_queue" in existing_tables:
+                for q_row in conn.execute(
+                    """
+                    SELECT
+                        COALESCE(NULLIF(TRIM(status), ''), 'unknown') AS status,
+                        COUNT(*) AS cnt
+                    FROM ingest_queue
+                    GROUP BY 1
+                    ORDER BY 1 ASC
+                    """
+                ).fetchall():
+                    queue_stats[str(q_row["status"])] = int(q_row["cnt"])
+
+            if "opportunities" in existing_tables:
+                for s_row in conn.execute(
+                    """
+                    SELECT
+                        COALESCE(NULLIF(TRIM(web_source), ''), 'Unknown') AS source,
+                        COUNT(*) AS total_items,
+                        SUM(CASE WHEN match_score IS NOT NULL AND match_score >= 70 THEN 1 ELSE 0 END) AS qualified_items,
+                        ROUND(AVG(CAST(match_score AS REAL)), 2) AS avg_score
+                    FROM opportunities
+                    GROUP BY 1
+                    ORDER BY total_items DESC, qualified_items DESC, source ASC
+                    """
+                ).fetchall():
+                    avg_val = s_row["avg_score"]
+                    source_yield.append(
+                        {
+                            "source": str(s_row["source"]),
+                            "total_items": int(s_row["total_items"] or 0),
+                            "qualified_items": int(s_row["qualified_items"] or 0),
+                            "avg_score": round(float(avg_val), 2) if avg_val is not None else None,
+                        }
+                    )
         finally:
             conn.close()
         sqlite_read_ms = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -660,6 +676,12 @@ def render_baseline_markdown(summary: dict[str, Any]) -> str:
             ]
         )
 
+    if int(tel.get("llm_calls") or 0) == 0:
+        lines.append("")
+        lines.append(
+            "*(No live LLM evaluation calls recorded yet in runs.jsonl; run an evaluation sweep to populate token/latency baselines.)*"
+        )
+
     lines.extend(["", "## Per-Source Yield", ""])
     if sources:
         lines.extend(
@@ -688,9 +710,16 @@ def write_baseline_report(
     output_path: str | Path,
     db_path: str | None = None,
     telemetry_path: str | Path | None = None,
+    include_lake: bool = True,
+    include_excel_projection: bool = True,
 ) -> dict[str, Any]:
     """Measure live baseline and atomically write the Markdown report to output_path."""
-    summary = measure_live_baseline(db_path=db_path, telemetry_path=telemetry_path)
+    summary = measure_live_baseline(
+        db_path=db_path,
+        telemetry_path=telemetry_path,
+        include_lake=include_lake,
+        include_excel_projection=include_excel_projection,
+    )
     markdown = render_baseline_markdown(summary)
 
     target = os.path.abspath(os.fspath(output_path))

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sqlite3
+import tempfile
 from typing import Any
 
 import pyarrow as pa
@@ -186,12 +187,22 @@ def _row_to_dict(row: sqlite3.Row, schema: pa.Schema) -> dict[str, Any]:
 
 
 def _write_parquet_atomic(table: pa.Table, final_path: Path) -> None:
-    tmp_path = final_path.with_name(f"{final_path.name}.tmp")
+    lake_dir = final_path.parent
+    table_name = final_path.stem
+    tmp_path: Path | None = None
     try:
+        with tempfile.NamedTemporaryFile(
+            dir=lake_dir,
+            prefix=f".{table_name}_",
+            suffix=".parquet.tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_path = Path(tmp_file.name)
         pq.write_table(table, tmp_path)
         os.replace(tmp_path, final_path)
+        tmp_path = None
     finally:
-        if tmp_path.exists():
+        if tmp_path is not None and tmp_path.exists():
             try:
                 tmp_path.unlink()
             except OSError:
@@ -204,26 +215,61 @@ def export_parquet_lake(
 ) -> dict[str, int]:
     """Export all analytical SQLite tables to Parquet files atomically."""
     target_db = core_store.get_db_path(db_path)
-    core_store.init_store(target_db)
+    if target_db != ":memory:" and not os.path.exists(target_db):
+        core_store.init_store(target_db)
 
     target_lake = resolve_lake_dir(lake_dir)
     target_lake.mkdir(parents=True, exist_ok=True)
 
-    conn = sqlite3.connect(target_db, timeout=30.0)
+    if target_db == ":memory:":
+        conn = sqlite3.connect(":memory:", timeout=30.0, isolation_level=None)
+    else:
+        db_uri = f"{Path(target_db).resolve().as_uri()}?mode=ro"
+        conn = sqlite3.connect(db_uri, uri=True, timeout=30.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA query_only=ON;")
     conn.execute("PRAGMA busy_timeout=30000;")
 
-    counts: dict[str, int] = {}
+    snapshot_tables: list[tuple[str, pa.Table]] = []
     try:
+        conn.execute("BEGIN DEFERRED")
+        existing_tables = {
+            str(r[0])
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
         for table_name in ANALYTICAL_TABLES:
             schema = _TABLE_SCHEMAS[table_name]
-            col_list = ", ".join(schema.names)
-            rows = conn.execute(f"SELECT {col_list} FROM {table_name}").fetchall()
-            py_rows = [_row_to_dict(row, schema) for row in rows]
+            if table_name not in existing_tables:
+                py_rows: list[dict[str, Any]] = []
+            else:
+                table_cols = {
+                    str(r["name"])
+                    for r in conn.execute(f"PRAGMA table_info({table_name})").fetchall()
+                }
+                select_cols = [col for col in schema.names if col in table_cols]
+                if select_cols:
+                    col_list = ", ".join(select_cols)
+                    rows = conn.execute(f"SELECT {col_list} FROM {table_name}").fetchall()
+                    py_rows = [_row_to_dict(row, schema) for row in rows]
+                else:
+                    py_rows = []
             pa_table = pa.Table.from_pylist(py_rows, schema=schema)
-            _write_parquet_atomic(pa_table, target_lake / f"{table_name}.parquet")
-            counts[table_name] = pa_table.num_rows
+            snapshot_tables.append((table_name, pa_table))
+        conn.execute("COMMIT")
+    except Exception:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
     finally:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
         conn.close()
+
+    counts: dict[str, int] = {}
+    for table_name, pa_table in snapshot_tables:
+        _write_parquet_atomic(pa_table, target_lake / f"{table_name}.parquet")
+        counts[table_name] = pa_table.num_rows
 
     return counts

@@ -1,4 +1,4 @@
-"""CLI for System-1 decision gating, model registry health, and gold evaluation (Epic C)."""
+"""CLI for System-1 decisions, model registry, gold-set evaluation, embeddings, semantic search, and near-duplicate reporting."""
 
 from __future__ import annotations
 
@@ -190,6 +190,7 @@ def _cmd_embed_build(args: argparse.Namespace) -> int:
         include_raw_documents=not args.no_raw,
         include_profiles=not args.no_profiles,
         embedder=embedder,
+        backend=args.backend,
     )
     if args.json:
         _print_json(manifest)
@@ -203,14 +204,13 @@ def _cmd_embed_build(args: argparse.Namespace) -> int:
 
 def _cmd_search(args: argparse.Namespace) -> int:
     item_types = _parse_item_types(args.type)
-    embedder = get_embedder(model_id=args.model, backend=args.backend, dim=DEFAULT_DIM) if args.model or args.backend != "local" else None
     hits = semantic_search(
         query=args.query,
         lake_dir=args.lake_dir,
         item_types=item_types,
         top_k=args.top_k,
         model_id=args.model,
-        embedder=embedder,
+        backend=args.backend,
     )
     if args.json:
         _print_json(hits)
@@ -260,11 +260,14 @@ def _cmd_near_dups(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m src.ai",
-        description="System-1 decision routing, model registry, and gold-set evaluation CLI.",
+        description=(
+            "System-1 decision routing, model registry, gold-set evaluation, "
+            "embeddings, semantic search, and near-duplicate reporting CLI."
+        ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_build = sub.add_parser("build-gold", help="Build frozen ~300-item gold set from SQLite.")
+    p_build = sub.add_parser("build-gold", help="Build frozen stratified gold set from SQLite.")
     p_build.add_argument("--db", default=None, help="Path to SQLite database.")
     p_build.add_argument(
         "--output",
@@ -345,9 +348,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_search.add_argument("--model", default=None, help="Embedding model identifier.")
     p_search.add_argument(
         "--backend",
-        default="local",
+        default=None,
         choices=("local", "ollama", "gemini"),
-        help="Embedding backend (default: local).",
+        help="Embedding backend (default: read from manifest, fallback local).",
     )
     p_search.add_argument("--json", action="store_true", help="Emit JSON output.")
     p_search.set_defaults(func=_cmd_search)

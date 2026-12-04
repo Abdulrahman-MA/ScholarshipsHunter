@@ -49,6 +49,8 @@ data/*.log
 # Applicant Master Profiles (Private CV & academic dossiers)
 *PROFILE*.md
 *Profile*.md
+config/profiles/*.local.yaml
+config/profiles/*.local.json
 
 # System & Agent Files
 .DS_Store

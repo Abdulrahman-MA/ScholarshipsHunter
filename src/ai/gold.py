@@ -16,6 +16,8 @@ import tempfile
 import time
 from typing import Any, Callable, Literal
 
+from urllib.parse import unquote, urlparse
+
 from pydantic import BaseModel, Field
 
 from src.ai.decisions import DecisionGate, DecisionResult
@@ -125,14 +127,25 @@ _STRONG_FIELD_HINTS = (
 _UNRELATED_FIELD_HINTS = (
     "medicine",
     "medical",
+    "oncology",
+    "cancer",
+    "clinical",
+    "surgery",
+    "biomedical",
     "nursing",
     "pharmacy",
     "dentistry",
     "veterinary",
+    "public health",
     "accounting",
+    "finance",
+    "economics",
     "civil engineering",
     "architecture",
     "humanities",
+    "history",
+    "literature",
+    "linguistics",
     "fine arts",
     "journalism",
     "marketing",
@@ -141,7 +154,17 @@ _UNRELATED_FIELD_HINTS = (
     "law",
     "llb",
     "llm",
+    "public policy",
+    "political science",
+    "international relations",
+    "diplomacy",
     "social work",
+    "sociology",
+    "psychology",
+    "education",
+    "theology",
+    "hospitality",
+    "tourism",
     "unrelated field",
     "electronics engineering",
 )
@@ -180,15 +203,66 @@ _EGYPT_INELIGIBLE_HINTS = (
     "ineligible nationality",
     "not open to egypt",
     "not eligible for egypt",
+    "egypt is not eligible",
+    "egypt not eligible",
+    "egyptians are not eligible",
+    "egyptian citizens are not eligible",
+    "egyptian applicants are not eligible",
+    "egyptian students are not eligible",
+    "egypt is excluded",
+    "excludes egypt",
     "eu/eea only",
     "eu citizens only",
     "european union citizens only",
     "us citizens only",
     "u.s. citizens only",
     "domestic students only",
+    "home students only",
+    "local students only",
     "uk nationals only",
     "citizens of the united states only",
     "restricted nationality",
+    "nationality disqualifier",
+    "citizenship restriction",
+    "country restriction",
+    "not an eligible country",
+)
+
+_NON_EGYPT_CITIZENS_ONLY_RE = re.compile(
+    r"(?<!egyptian\s)\b(?:citizens?|nationals?|residents?)\s+only\b",
+    re.IGNORECASE,
+)
+
+_EXCLUSIVE_REGION_RE = re.compile(
+    r"\b(?:"
+    r"(?:only\s+(?:open\s+to|for|available\s+to)|restricted\s+to|exclusively\s+for)\s+"
+    r"(?:u\.?\s?s\.?|american|eu|european\s+union|eea|uk|british|australian|canadian|"
+    r"domestic|local|home|german|french|swiss|dutch|japanese|chinese|indian|"
+    r"swedish|norwegian|danish|finnish|italian|spanish|irish|new\s+zealand)\s+"
+    r"(?:citizens?|nationals?|students?|residents?)|"
+    r"must\s+be\s+(?:a\s+|an\s+)?(?:u\.?\s?s\.?|american|eu|european|uk|british|"
+    r"australian|canadian|domestic|local)\s+(?:citizen|national|resident)"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_NOT_ELIGIBLE_NATIONALITY_RE = re.compile(
+    r"\b(?:egypt\w*|nationality|citizenship|country|countries|citizens?|nationals?|"
+    r"international\s+students?|non[- ]eu|applicants?\s+from\s+egypt)\b[^.\n]{0,50}\bnot\s+eligible\b"
+    r"|"
+    r"\bnot\s+eligible\b[^.\n]{0,50}\b(?:egypt\w*|nationality|citizenship|country|countries|"
+    r"citizens?|nationals?|non[- ]eu|eu\s+only|us\s+only|uk\s+only|domestic\s+only|restricted\s+to)\b",
+    re.IGNORECASE,
+)
+
+_STRONG_FIELD_RE = re.compile(
+    "|".join(rf"(?<!\w){re.escape(tok)}(?!\w)" for tok in _STRONG_FIELD_HINTS),
+    re.IGNORECASE,
+)
+
+_UNRELATED_FIELD_RE = re.compile(
+    "|".join(rf"(?<!\w){re.escape(tok)}(?!\w)" for tok in _UNRELATED_FIELD_HINTS),
+    re.IGNORECASE,
 )
 
 _GPA_OR_DEGREE_BLOCK_HINTS = (
@@ -266,11 +340,26 @@ def _normalize_score(raw_score: Any, category: Literal["Green", "Yellow", "Red"]
     return 20
 
 
+def _is_egypt_ineligible(title: str, institution: str, fields: str, rationale: str) -> bool:
+    """Detect explicit non-Egypt or country-restricted eligibility signals carefully."""
+    text = " ".join([title, institution, fields, rationale]).lower()
+    if any(tok in text for tok in _EGYPT_INELIGIBLE_HINTS):
+        return True
+    if _NON_EGYPT_CITIZENS_ONLY_RE.search(text):
+        return True
+    if _EXCLUSIVE_REGION_RE.search(text):
+        return True
+    if _NOT_ELIGIBLE_NATIONALITY_RE.search(text):
+        return True
+    return False
+
+
 def _derive_decision_labels(row: dict[str, Any]) -> DecisionLabels:
     category = row["category"]
     score = int(row["match_score"])
     title = str(row.get("title") or "")
     opp_type = str(row.get("opp_type") or "")
+    institution = str(row.get("institution") or "")
     funding = str(row.get("funding") or "")
     fields = str(row.get("fields") or "")
     rationale = str(row.get("ai_rationale") or "")
@@ -278,7 +367,8 @@ def _derive_decision_labels(row: dict[str, Any]) -> DecisionLabels:
 
     combined = " ".join([title, opp_type, funding, fields, rationale]).lower()
     funding_low = funding.lower()
-    fields_low = " ".join([fields, title, rationale]).lower()
+    # Derive field_fit strictly from public metadata (fields + title), never ai_rationale.
+    fields_low = " ".join([fields, title]).lower()
 
     is_opportunity = True
     if any(tok in combined for tok in _NON_OPPORTUNITY_HINTS):
@@ -288,9 +378,9 @@ def _derive_decision_labels(row: dict[str, Any]) -> DecisionLabels:
     elif category == "Red" and score == 0 and not opp_type.strip() and not funding.strip():
         is_opportunity = False
 
-    if any(tok in fields_low for tok in _STRONG_FIELD_HINTS):
+    if _STRONG_FIELD_RE.search(fields_low):
         field_fit: Literal["strong", "adjacent", "unrelated"] = "strong"
-    elif any(tok in fields_low for tok in _UNRELATED_FIELD_HINTS) or (
+    elif _UNRELATED_FIELD_RE.search(fields_low) or (
         category == "Red" and score < 20 and "physics" not in fields_low
     ):
         field_fit = "unrelated"
@@ -308,7 +398,7 @@ def _derive_decision_labels(row: dict[str, Any]) -> DecisionLabels:
     else:
         fully_funded = score >= 70 and category == "Green"
 
-    egypt_eligible = not any(tok in combined for tok in _EGYPT_INELIGIBLE_HINTS)
+    egypt_eligible = not _is_egypt_ineligible(title, institution, fields, rationale)
 
     gpa_clear = not any(tok in combined for tok in _GPA_OR_DEGREE_BLOCK_HINTS)
     if opp_type.strip().lower() in ("postdoc", "postdoctoral") and "b.sc" not in combined:
@@ -336,6 +426,7 @@ def _derive_decision_labels(row: dict[str, Any]) -> DecisionLabels:
 
 
 def _build_opportunity_text(row: dict[str, Any]) -> str:
+    """Build gold evaluation text strictly from public metadata + raw document text (no LLM verdicts)."""
     parts: list[str] = []
     if row.get("title"):
         parts.append(f"Title: {row['title']}")
@@ -351,11 +442,9 @@ def _build_opportunity_text(row: dict[str, Any]) -> str:
         parts.append(f"Eligible Fields: {row['fields']}")
     if row.get("web_source"):
         parts.append(f"Source: {row['web_source']}")
-    if row.get("ai_rationale"):
-        parts.append(f"Program Details: {row['ai_rationale']}")
-    if row.get("action_items"):
-        parts.append(f"Application Notes: {row['action_items']}")
-    if row.get("raw_summary"):
+    if row.get("raw_text"):
+        parts.append(f"Document Excerpt: {str(row['raw_text']).strip()[:2500]}")
+    elif row.get("raw_summary"):
         parts.append(f"Additional Context: {row['raw_summary']}")
     if row.get("link"):
         parts.append(f"[Official & External Links]:\n{row['link']}")
@@ -363,18 +452,19 @@ def _build_opportunity_text(row: dict[str, Any]) -> str:
 
 
 def _connect_readonly(db_path: str) -> sqlite3.Connection:
-    if db_path != ":memory:" and os.path.exists(db_path):
-        try:
-            uri = Path(db_path).resolve().as_uri() + "?mode=ro"
-            conn = sqlite3.connect(uri, uri=True, timeout=30.0)
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA busy_timeout=30000;")
-            return conn
-        except sqlite3.Error:
-            pass
-    conn = sqlite3.connect(db_path, timeout=30.0)
+    if db_path == ":memory:":
+        conn = sqlite3.connect(db_path, timeout=30.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=30000;")
+        return conn
+    abs_path = os.path.abspath(db_path)
+    if not os.path.exists(abs_path):
+        raise FileNotFoundError(f"Database file not found: {abs_path}")
+    uri = f"{Path(abs_path).resolve().as_uri()}?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=30000;")
+    conn.execute("PRAGMA query_only=ON;")
     return conn
 
 
@@ -455,6 +545,28 @@ def build_gold_v1_from_db(
                 str(r[1]) for r in conn.execute("PRAGMA table_info(evaluations)").fetchall()
             }
 
+        raw_doc_cols: set[str] = set()
+        if "raw_documents" in tables:
+            raw_doc_cols = {
+                str(r[1]) for r in conn.execute("PRAGMA table_info(raw_documents)").fetchall()
+            }
+        has_raw_docs = {"id", "canonical_key", "raw_text"}.issubset(raw_doc_cols)
+        raw_doc_select = ", rd.raw_text AS raw_doc_text" if has_raw_docs else ""
+        raw_doc_join = (
+            """
+                LEFT JOIN raw_documents rd
+                    ON rd.id = (
+                        SELECT rd2.id
+                        FROM raw_documents rd2
+                        WHERE rd2.canonical_key = o.canonical_key
+                        ORDER BY rd2.id DESC
+                        LIMIT 1
+                    )
+            """
+            if has_raw_docs
+            else ""
+        )
+
         has_raw_json = "raw_json" in eval_cols
         raw_select = ", e.raw_json AS eval_raw_json" if has_raw_json else ""
         if "evaluations" in tables:
@@ -468,6 +580,7 @@ def build_gold_v1_from_db(
                     e.match_score AS eval_match_score,
                     e.category AS eval_category
                     {raw_select}
+                    {raw_doc_select}
                 FROM opportunities o
                 LEFT JOIN evaluations e
                     ON e.id = (
@@ -477,12 +590,98 @@ def build_gold_v1_from_db(
                         ORDER BY e2.evaluated_at DESC, e2.id DESC
                         LIMIT 1
                     )
+                {raw_doc_join}
                 ORDER BY o.canonical_key ASC, o.id ASC
             """
         else:
-            query = "SELECT o.* FROM opportunities o ORDER BY o.canonical_key ASC, o.id ASC"
+            query = f"""
+                SELECT o.* {raw_doc_select}
+                FROM opportunities o
+                {raw_doc_join}
+                ORDER BY o.canonical_key ASC, o.id ASC
+            """
 
         db_rows = [dict(r) for r in conn.execute(query).fetchall()]
+
+        # When clean_excel has purged Red rows from `opportunities`, supplement
+        # from historical `evaluations` rows so Red calibration remains represented.
+        if "evaluations" in tables and target_size > 0:
+            existing_red_count = sum(
+                1
+                for r in db_rows
+                if _normalize_category(
+                    r.get("category") or r.get("eval_category"),
+                    r.get("match_score") if isinstance(r.get("match_score"), int) else None,
+                )
+                == "Red"
+            )
+            red_quota = min(60, max(1, int(target_size) // 5))
+            if existing_red_count < red_quota:
+                seen_keys = {str(r.get("canonical_key") or "").strip() for r in db_rows}
+                eval_red_query = f"""
+                    SELECT
+                        e.id AS id,
+                        e.canonical_key AS canonical_key,
+                        e.match_score AS match_score,
+                        e.category AS category,
+                        e.deadline AS deadline,
+                        e.funding AS funding,
+                        e.ai_rationale AS ai_rationale,
+                        e.action_items AS action_items
+                        {raw_select}
+                    FROM evaluations e
+                    WHERE e.id = (
+                        SELECT e2.id
+                        FROM evaluations e2
+                        WHERE e2.canonical_key = e.canonical_key
+                        ORDER BY e2.evaluated_at DESC, e2.id DESC
+                        LIMIT 1
+                    )
+                      AND (
+                        LOWER(COALESCE(e.category, '')) = 'red'
+                        OR (e.match_score IS NOT NULL AND e.match_score < 50)
+                      )
+                    ORDER BY e.canonical_key ASC, e.id ASC
+                """
+                eval_red_candidates: list[dict[str, Any]] = []
+                for erow in conn.execute(eval_red_query).fetchall():
+                    d = dict(erow)
+                    ck = str(d.get("canonical_key") or "").strip()
+                    if not ck or ck in seen_keys:
+                        continue
+                    seen_keys.add(ck)
+                    inferred_title = ""
+                    inferred_inst = ""
+                    inferred_link = ""
+                    inferred_source = "Historical Evaluations"
+                    if ck.startswith("nolink::"):
+                        parts = ck.split("::")
+                        if len(parts) >= 2:
+                            inferred_title = parts[1].strip().title()
+                        if len(parts) >= 3:
+                            inferred_inst = parts[2].strip().title()
+                    elif ck.startswith(("http://", "https://")):
+                        inferred_link = ck
+                        parsed_u = urlparse(ck)
+                        host = (parsed_u.hostname or "").lower().removeprefix("www.")
+                        if host:
+                            inferred_source = host
+                        segs = [s for s in parsed_u.path.split("/") if s]
+                        slug = unquote(segs[-1]) if segs else host
+                        slug = re.sub(r"\.[a-z0-9]{2,5}$", "", slug, flags=re.IGNORECASE)
+                        inferred_title = re.sub(r"[-_+]+", " ", slug).strip().title()
+                    d.setdefault("title", inferred_title)
+                    d.setdefault("institution", inferred_inst)
+                    d.setdefault("link", inferred_link)
+                    d.setdefault("web_source", inferred_source)
+                    d.setdefault("fields", "")
+                    d.setdefault("opp_type", "")
+                    eval_red_candidates.append(d)
+
+                needed_reds = red_quota - existing_red_count
+                if eval_red_candidates and needed_reds > 0:
+                    red_rng = random.Random(seed)
+                    db_rows.extend(_sample_by_source(eval_red_candidates, needed_reds, red_rng))
     finally:
         conn.close()
 
@@ -559,6 +758,7 @@ def build_gold_v1_from_db(
                 "ai_rationale": rationale,
                 "action_items": action_items,
                 "web_source": web_source,
+                "raw_text": str(raw.get("raw_doc_text") or "").strip(),
                 "raw_summary": " ".join(extra_bits),
             }
         )
@@ -717,11 +917,15 @@ def load_gold_set(
         raise FileNotFoundError(f"Gold set file not found: {gold_path}")
 
     man_path = Path(manifest_path) if manifest_path is not None else _default_manifest_path(gold_path)
-    if verify_hash and man_path.exists():
+    if verify_hash:
+        if not man_path.exists():
+            raise FileNotFoundError(f"Gold manifest missing: {man_path}")
         manifest = json.loads(man_path.read_text(encoding="utf-8"))
         expected_sha = str(manifest.get("sha256") or "").strip().lower()
+        if not expected_sha:
+            raise ValueError(f"Gold manifest missing sha256 digest: {man_path}")
         actual_sha = compute_gold_sha256(gold_path).lower()
-        if expected_sha and actual_sha != expected_sha:
+        if actual_sha != expected_sha:
             raise ValueError(
                 f"Gold set SHA-256 mismatch for {gold_path}: expected {expected_sha}, got {actual_sha}"
             )
@@ -1007,10 +1211,49 @@ def evaluate_gold_harness(
 def render_eval_report_markdown(metrics: dict[str, Any]) -> str:
     """Render a concise Markdown report from C1 evaluation harness metrics."""
     tier_shares = metrics.get("tier_shares") or {}
+    backends_used = metrics.get("backends_used") or {}
+    backends_summary = (
+        ", ".join(f"{k}={v}" for k, v in sorted(backends_used.items()))
+        if isinstance(backends_used, dict) and backends_used
+        else "none"
+    )
+    used_live_backends = (
+        sorted(b for b in backends_used if b != "local_calibrated")
+        if isinstance(backends_used, dict)
+        else []
+    )
+    if isinstance(backends_used, dict) and backends_used and not used_live_backends:
+        backend_mode_note = (
+            "Ran offline with `local_calibrated` (`heuristic-v1`) only; "
+            "live Laya/Kev/Jev decision backends were not exercised."
+        )
+    elif used_live_backends and isinstance(backends_used, dict) and "local_calibrated" in backends_used:
+        backend_mode_note = (
+            f"Mixed live ({', '.join(used_live_backends)}) and `local_calibrated` (`heuristic-v1`) fallback."
+        )
+    elif used_live_backends:
+        backend_mode_note = f"Live decision backend(s) exercised: {', '.join(used_live_backends)}."
+    else:
+        backend_mode_note = "No decision backends recorded."
+
+    ext_acc = metrics.get("extraction_field_accuracy")
+    if isinstance(ext_acc, dict):
+        cost_note = (
+            "Cost estimates use fixed per-item token modeling (`700` prompt / `180` completion tokens "
+            "from `models.yaml`); generative `extract_fn` was executed for non-rejected items."
+        )
+    else:
+        cost_note = (
+            "Cost estimates use fixed per-item token modeling (`700` prompt / `180` completion tokens "
+            "from `models.yaml`) with no live generative calls (no `extract_fn` was run)."
+        )
+
     lines = [
         "# Gold Set Evaluation Report (C1)",
         "",
         f"- **Total Items:** `{metrics.get('total_items', 0)}`",
+        f"- **Backends Used:** `{backends_summary}`",
+        f"- **Backend Mode:** {backend_mode_note}",
         f"- **Routes:** `reject={metrics.get('reject_count', 0)}`, `accept={metrics.get('accept_count', 0)}`, `escalate={metrics.get('escalate_count', 0)}`",
         f"- **Escalation Rate:** `{float(metrics.get('escalation_rate', 0.0)):.2%}`",
         f"- **Within Error Budget:** `{bool(metrics.get('within_error_budget', False))}` (FNR `{float(metrics.get('false_negative_rate', 0.0)):.2%}` <= budget `{float(metrics.get('false_negative_budget', 0.02)):.2%}`)",
@@ -1039,9 +1282,9 @@ def render_eval_report_markdown(metrics: dict[str, Any]) -> str:
         f"- **Estimated 120B-Only Cost (USD):** `${float(metrics.get('estimated_120b_only_cost_usd', 0.0)):.6f}`",
         f"- **Estimated Tiered Cost (USD):** `${float(metrics.get('estimated_tiered_cost_usd', 0.0)):.6f}`",
         f"- **Estimated Cost Reduction:** `{float(metrics.get('cost_reduction_pct', 0.0)):.2f}%`",
+        f"- **Cost Modeling Note:** {cost_note}",
     ]
 
-    ext_acc = metrics.get("extraction_field_accuracy")
     if isinstance(ext_acc, dict):
         lines.extend(
             [

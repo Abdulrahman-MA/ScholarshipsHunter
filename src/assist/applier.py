@@ -71,18 +71,21 @@ _RE_NO_FEE = re.compile(
     re.IGNORECASE,
 )
 _RE_FEE_WAIVER = re.compile(r"\bfee\s+waiver(?:s)?\s+(?:available|possible|granted|upon\s+request)\b", re.IGNORECASE)
+_FEE_NUM_PAT = r"(?:\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d{1,3}(?:\.\d{3})+,\d{1,2}|\d+(?:[.,]\d{1,2})?)"
 _RE_FEE_AMOUNT_AFTER = re.compile(
     r"(?:application|admission|processing|registration)\s+fee(?:\s+is|\s+of|\s*[:\-])?\s*"
-    r"([€$£]\s*\d+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?\s*(?:USD|EUR|GBP|CAD|AUD|CHF))",
+    rf"([€$£]\s*{_FEE_NUM_PAT}|{_FEE_NUM_PAT}\s*(?:USD|EUR|GBP|CAD|AUD|CHF))",
     re.IGNORECASE,
 )
 _RE_FEE_AMOUNT_BEFORE = re.compile(
-    r"([€$£]\s*\d+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?\s*(?:USD|EUR|GBP|CAD|AUD|CHF))\s+"
+    rf"([€$£]\s*{_FEE_NUM_PAT}|{_FEE_NUM_PAT}\s*(?:USD|EUR|GBP|CAD|AUD|CHF))\s+"
     r"(?:non-refundable\s+)?(?:application|admission|processing)\s+fee",
     re.IGNORECASE,
 )
 _RE_FEE_GENERIC = re.compile(r"\b(?:application|admission|processing)\s+fee\b", re.IGNORECASE)
-_RE_CURRENCY_NUM = re.compile(r"([€$£])?\s*(\d+(?:[.,]\d{1,2})?)\s*(USD|EUR|GBP|CAD|AUD|CHF)?", re.IGNORECASE)
+_RE_CURRENCY_NUM = re.compile(rf"([€$£])?\s*({_FEE_NUM_PAT})\s*(USD|EUR|GBP|CAD|AUD|CHF)?", re.IGNORECASE)
+_RE_COMMA_THOUSANDS = re.compile(r"^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$")
+_RE_DOT_THOUSANDS_COMMA_DEC = re.compile(r"^\d{1,3}(?:\.\d{3})+,\d{1,2}$")
 
 _RE_FULL_FUNDING = re.compile(
     r"\b(?:fully[\s\-]+funded|full[\s\-]+funding|full[\s\-]+scholarship|full[\s\-]+tuition\s*(?:\+|and)\s*(?:stipend|living)|"
@@ -195,7 +198,18 @@ def _parse_fee_usd(fee_text: str) -> float | None:
         return None
     symbol, num_raw, code = match.groups()
     try:
-        amount = float(num_raw.replace(",", "."))
+        if _RE_COMMA_THOUSANDS.match(num_raw):
+            amount = float(num_raw.replace(",", ""))
+        elif _RE_DOT_THOUSANDS_COMMA_DEC.match(num_raw):
+            amount = float(num_raw.replace(".", "").replace(",", "."))
+        elif "," in num_raw and "." not in num_raw:
+            _, dec_part = num_raw.rsplit(",", 1)
+            if len(dec_part) in (1, 2):
+                amount = float(num_raw.replace(",", "."))
+            else:
+                amount = float(num_raw.replace(",", ""))
+        else:
+            amount = float(num_raw.replace(",", ""))
     except ValueError:
         return None
     curr = (code or symbol or "USD").upper()
@@ -682,6 +696,26 @@ def _evaluate_degree_and_level(
     return items, gaps
 
 
+_RE_NON_EU_CIT = re.compile(r"\bnon[-\s]?eu\b", re.IGNORECASE)
+_RE_EU_CIT = re.compile(r"\b(?:eu|eea|european\s+union)\b", re.IGNORECASE)
+_RE_US_CIT = re.compile(r"\b(?:u\.?s\.?a?|united\s+states|american)\b", re.IGNORECASE)
+_RE_UK_CIT = re.compile(r"\b(?:u\.?k\.?|united\s+kingdom|british)\b", re.IGNORECASE)
+
+
+def _is_eu_citizen(cit_low: str) -> bool:
+    if _RE_NON_EU_CIT.search(cit_low):
+        return False
+    return bool(_RE_EU_CIT.search(cit_low))
+
+
+def _is_us_citizen(cit_low: str) -> bool:
+    return bool(_RE_US_CIT.search(cit_low))
+
+
+def _is_uk_citizen(cit_low: str) -> bool:
+    return bool(_RE_UK_CIT.search(cit_low))
+
+
 def _evaluate_citizenship(req: ExtractedRequirements, profile: ApplicantProfileData) -> tuple[ChecklistItem, list[GapItem]]:
     note = req.citizenship_note.strip()
     cit_low = profile.citizenship.strip().lower()
@@ -701,7 +735,7 @@ def _evaluate_citizenship(req: ExtractedRequirements, profile: ApplicantProfileD
         )
 
     note_low = note.lower()
-    if "eu/eea" in note_low and "eu" not in cit_low:
+    if "eu/eea" in note_low and not _is_eu_citizen(cit_low):
         gaps.append(
             GapItem(
                 code="CITIZENSHIP_EU_ONLY",
@@ -722,8 +756,8 @@ def _evaluate_citizenship(req: ExtractedRequirements, profile: ApplicantProfileD
             gaps,
         )
 
-    if ("us citizens" in note_low and "us" not in cit_low and "united states" not in cit_low) or (
-        "uk/home" in note_low and "uk" not in cit_low and "british" not in cit_low
+    if ("us citizens" in note_low and not _is_us_citizen(cit_low)) or (
+        "uk/home" in note_low and not _is_uk_citizen(cit_low)
     ):
         gaps.append(
             GapItem(
@@ -745,7 +779,7 @@ def _evaluate_citizenship(req: ExtractedRequirements, profile: ApplicantProfileD
             gaps,
         )
 
-    if "non-eu" in note_low and "eu" in cit_low and "international" not in cit_low:
+    if "non-eu" in note_low and _is_eu_citizen(cit_low) and "international" not in cit_low:
         gaps.append(
             GapItem(
                 code="CITIZENSHIP_NON_EU_ONLY",
@@ -1298,7 +1332,9 @@ def export_ics_calendar(
             ]
         )
         if fields["link"]:
-            lines.append(f"URL:{fields['link']}")
+            clean_link = re.split(r"[\r\n]+", fields["link"], maxsplit=1)[0].strip()
+            if re.match(r"^https?://\S+$", clean_link, re.IGNORECASE):
+                lines.append(f"URL:{clean_link}")
 
         for days in reminder_days:
             if int(days) < 0:
