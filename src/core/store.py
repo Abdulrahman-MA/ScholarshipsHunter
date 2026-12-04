@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import os
 import sqlite3
+import threading
 from typing import Any
 
 import pandas as pd
@@ -14,8 +16,49 @@ from ..store import identity
 from ..store import migrate
 from ..store import queue
 
+logger = logging.getLogger(__name__)
+
 DONE_STATUSES = {"done", "applied", "completed", "submitted"}
 VALID_ROW_STATUSES = {"active", "done", "applied", "completed", "submitted"}
+
+_LAST_PROJECT_STATE = threading.local()
+
+
+def reset_last_projected_rows() -> None:
+    _LAST_PROJECT_STATE.rows = None
+
+
+def get_last_projected_rows() -> int | None:
+    return getattr(_LAST_PROJECT_STATE, "rows", None)
+
+
+def _mark_suppressed_on_conn(
+    conn: sqlite3.Connection,
+    keys: list[str],
+    reason: str,
+    now_iso: str,
+    canonical_key: str = "",
+) -> None:
+    hashes = queue_store._candidate_hashes(keys)
+    if not hashes:
+        return
+    supp_cols = {
+        str(r[1]) for r in conn.execute("PRAGMA table_info(suppressed_hashes)").fetchall()
+    }
+    if "canonical_key" in supp_cols:
+        conn.executemany(
+            "INSERT OR REPLACE INTO suppressed_hashes (hash, canonical_key, reason, created_at) VALUES (?, ?, ?, ?)",
+            [(h, str(canonical_key or ""), reason, now_iso) for h in hashes],
+        )
+    else:
+        conn.executemany(
+            "INSERT OR REPLACE INTO suppressed_hashes (hash, reason, created_at) VALUES (?, ?, ?)",
+            [(h, reason, now_iso) for h in hashes],
+        )
+    conn.executemany(
+        "INSERT OR IGNORE INTO processed_hashes (hash) VALUES (?)",
+        [(h,) for h in hashes],
+    )
 
 
 def get_db_path(db_path: str | None = None) -> str:
@@ -346,7 +389,6 @@ def update_opportunity_status(
 
     now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
     conn = _connect(target_db)
-    suppressed_keys: list[str] = []
     try:
         conn.execute("BEGIN IMMEDIATE")
         target: dict[str, Any] | None = None
@@ -382,16 +424,20 @@ def update_opportunity_status(
         )
         if is_done:
             suppressed_keys = _collect_keys_from_db_row(target)
+            _mark_suppressed_on_conn(
+                conn,
+                suppressed_keys,
+                reason=f"status_{normalized_status.lower()}",
+                now_iso=now_iso,
+                canonical_key=str(target.get("canonical_key") or ""),
+            )
         conn.commit()
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
     finally:
         conn.close()
-
-    if suppressed_keys:
-        queue_store.mark_suppressed(
-            suppressed_keys,
-            reason=f"status_{normalized_status.lower()}",
-            db_path=target_db,
-        )
 
     return {
         "row_id": row_id,
@@ -428,7 +474,7 @@ def clean_store(
         "removed_deleted": 0,
         "deduped": 0,
     }
-    suppressed: dict[str, list[str]] = {"deleted": [], "archived_done": [], "expired": [], "red": []}
+    suppressed_entries: list[tuple[str, list[str], str]] = []
 
     conn = _connect(target_db)
     try:
@@ -443,17 +489,18 @@ def clean_store(
             status_low = status_val.lower()
             cat_low = str(r.get("category") or "").strip().lower()
             score = r.get("match_score")
+            ckey = str(r.get("canonical_key") or "")
             norm_deadline = dates.normalize_deadline(r.get("deadline", ""), reference_date=ref_today)
 
             if status_low in ("delete", "deleted", "skip", "skipped", "dismiss", "dismissed"):
                 stats["removed_deleted"] += 1
-                suppressed["deleted"].extend(_collect_keys_from_db_row(r))
+                suppressed_entries.append(("deleted", _collect_keys_from_db_row(r), ckey))
                 conn.execute("DELETE FROM opportunities WHERE id = ?", (r["id"],))
                 continue
 
             if archive_done and status_low in DONE_STATUSES:
                 stats["archived_done"] += 1
-                suppressed["archived_done"].extend(_collect_keys_from_db_row(r))
+                suppressed_entries.append(("archived_done", _collect_keys_from_db_row(r), ckey))
                 conn.execute(
                     "UPDATE opportunities SET archived = 1, deadline = ?, updated_at = ? WHERE id = ?",
                     (norm_deadline, now_iso, r["id"]),
@@ -462,14 +509,14 @@ def clean_store(
 
             if remove_stale and dates.is_deadline_expired(norm_deadline, today=ref_today):
                 stats["removed_stale"] += 1
-                suppressed["expired"].extend(_collect_keys_from_db_row(r))
+                suppressed_entries.append(("expired", _collect_keys_from_db_row(r), ckey))
                 conn.execute("DELETE FROM opportunities WHERE id = ?", (r["id"],))
                 continue
 
             is_red = (score is not None and int(score) < 50) or (cat_low == "red")
             if remove_red and is_red:
                 stats["removed_red"] += 1
-                suppressed["red"].extend(_collect_keys_from_db_row(r))
+                suppressed_entries.append(("red", _collect_keys_from_db_row(r), ckey))
                 conn.execute("DELETE FROM opportunities WHERE id = ?", (r["id"],))
                 continue
 
@@ -479,13 +526,24 @@ def clean_store(
                     (norm_deadline, now_iso, r["id"]),
                 )
             stats["kept"] += 1
+
+        for reason, keys, ckey in suppressed_entries:
+            if keys:
+                _mark_suppressed_on_conn(
+                    conn,
+                    keys,
+                    reason=reason,
+                    now_iso=now_iso,
+                    canonical_key=ckey,
+                )
         conn.commit()
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
     finally:
         conn.close()
 
-    for reason, keys in suppressed.items():
-        if keys:
-            queue_store.mark_suppressed(keys, reason=reason, db_path=target_db)
     return stats
 
 
@@ -498,8 +556,24 @@ def project_to_excel(
 
     target_db = get_db_path(db_path)
     target_excel = os.path.abspath(excel_path or config.OUTPUT_EXCEL_FILE)
-    active_rows = list_opportunities(archived=False, db_path=target_db)
-    archived_rows = list_opportunities(archived=True, db_path=target_db)
+    conn = _connect(target_db)
+    try:
+        conn.execute("BEGIN DEFERRED")
+        active_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM opportunities WHERE archived = 0 ORDER BY id ASC"
+            ).fetchall()
+        ]
+        archived_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM opportunities WHERE archived = 1 ORDER BY id ASC"
+            ).fetchall()
+        ]
+        conn.commit()
+    finally:
+        conn.close()
 
     cols = list(exporter.COLUMN_ORDER)
     active_df = pd.DataFrame([_row_to_excel_dict(r) for r in active_rows], columns=cols)
@@ -524,8 +598,12 @@ def project_to_excel(
                     for s in exporter._snapshot_extra_sheets(target_excel)
                     if s.get("title") != "Archive_Done_Applied"
                 ]
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "Failed to snapshot extra sheets from existing workbook %s: %s",
+                    target_excel,
+                    exc,
+                )
 
         tmp_xlsx = target_excel + ".tmp.xlsx"
         try:
@@ -537,8 +615,10 @@ def project_to_excel(
                 exporter._restore_extra_sheets(tmp_xlsx, extra_sheets)
             exporter.apply_excel_formatting(tmp_xlsx)
             os.replace(tmp_xlsx, target_excel)
+            _LAST_PROJECT_STATE.rows = len(active_rows) + len(archived_rows)
             return True
         except PermissionError:
+            _LAST_PROJECT_STATE.rows = 0
             return False
         finally:
             if os.path.exists(tmp_xlsx):

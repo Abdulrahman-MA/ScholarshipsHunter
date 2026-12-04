@@ -28,13 +28,19 @@ def export_projection(
     """Project the SQLite canonical store to a synchronized read-only Excel workbook."""
     t0 = time.perf_counter()
     ok = False
+    projected_rows = 0
     try:
+        core_store.reset_last_projected_rows()
         ok = bool(core_store.project_to_excel(excel_path=excel_path, db_path=db_path))
+        if ok:
+            last_rows = core_store.get_last_projected_rows()
+            if last_rows is not None:
+                projected_rows = int(last_rows)
         return ok
     finally:
         telemetry.record_excel_io(
             duration_ms=(time.perf_counter() - t0) * 1000.0,
-            rows=0,
+            rows=projected_rows,
             ok=ok,
             excel_path=str(excel_path or ""),
         )

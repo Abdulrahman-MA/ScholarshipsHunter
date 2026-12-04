@@ -80,10 +80,11 @@ def _ensure_auxiliary_tables(conn: sqlite3.Connection) -> None:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS profiles (
-                profile_id TEXT PRIMARY KEY,
+                id TEXT PRIMARY KEY,
                 name TEXT NOT NULL DEFAULT '',
                 profile_text TEXT NOT NULL DEFAULT '',
                 constraints_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL
             )
             """
@@ -134,12 +135,11 @@ def _apply_migrations_if_available(target_db: str, conn: sqlite3.Connection | No
 def _connect(db_path: str | None = None) -> sqlite3.Connection:
     """Open a SQLite WAL connection with schema initialization and migrations applied."""
     target_db = db_path or config.PROCESSED_SQLITE_DB
-    _apply_migrations_if_available(target_db, conn=None)
     conn = core_store._connect(target_db)
     try:
-        _apply_migrations_if_available(target_db, conn=conn)
         _ensure_auxiliary_tables(conn)
-        conn.commit()
+        if conn.in_transaction:
+            conn.commit()
     except Exception:
         conn.close()
         raise
@@ -479,6 +479,8 @@ def upsert_opportunities(
                     "funding": p["funding"] or existing.get("funding", ""),
                     "fields": p["fields"] or existing.get("fields", ""),
                     "link": p["link"] or existing.get("link", ""),
+                    "canonical_url": p.get("canonical_url") or existing.get("canonical_url", ""),
+                    "raw_hash": p.get("raw_hash") or existing.get("raw_hash", ""),
                     "action_items": p["action_items"] or existing.get("action_items", ""),
                     "institution": p["institution"] or existing.get("institution", ""),
                     "scraped_date": existing.get("scraped_date") or p["scraped_date"],
@@ -681,7 +683,7 @@ def clean_store(
 
     archived_count = 0
     expired_removed = 0
-    suppressed: dict[str, list[str]] = {"deleted": [], "archived_done": [], "expired": []}
+    suppressed_entries: list[tuple[str, list[str], str]] = []
 
     conn = _connect(db_path)
     try:
@@ -702,19 +704,20 @@ def clean_store(
         for row in active_rows:
             status_val = str(row.get("status") or "Active").strip()
             status_low = status_val.lower()
+            ckey = _cell_str(row.get("canonical_key"))
             norm_deadline = dates.normalize_deadline(
                 row.get("deadline", ""), reference_date=ref_today
             )
 
             if status_low in DELETE_STATUSES:
                 expired_removed += 1
-                suppressed["deleted"].extend(_collect_keys_from_row(row))
+                suppressed_entries.append(("deleted", _collect_keys_from_row(row), ckey))
                 conn.execute("DELETE FROM opportunities WHERE id = ?", (row["id"],))
                 continue
 
             if archive_done_rows and status_low in DONE_STATUSES:
                 archived_count += 1
-                suppressed["archived_done"].extend(_collect_keys_from_row(row))
+                suppressed_entries.append(("archived_done", _collect_keys_from_row(row), ckey))
                 set_parts = [f"{ac} = ?" for ac in arch_cols] + ["deadline = ?", "updated_at = ?"]
                 params = [1 for _ in arch_cols] + [norm_deadline, now_iso, row["id"]]
                 conn.execute(
@@ -733,7 +736,7 @@ def clean_store(
 
             if drop_expired and is_expired_fn(norm_deadline, today=ref_today):
                 expired_removed += 1
-                suppressed["expired"].extend(_collect_keys_from_row(row))
+                suppressed_entries.append(("expired", _collect_keys_from_row(row), ckey))
                 conn.execute("DELETE FROM opportunities WHERE id = ?", (row["id"],))
                 continue
 
@@ -743,9 +746,15 @@ def clean_store(
                     (norm_deadline, now_iso, row["id"]),
                 )
 
-        for reason, keys in suppressed.items():
+        for reason, keys, ckey in suppressed_entries:
             if keys:
-                _mark_suppressed_on_conn(conn, keys, reason=reason, now_iso=now_iso)
+                _mark_suppressed_on_conn(
+                    conn,
+                    keys,
+                    reason=reason,
+                    now_iso=now_iso,
+                    canonical_key=ckey,
+                )
 
         total_after = int(conn.execute("SELECT COUNT(*) FROM opportunities").fetchone()[0])
         conn.commit()
@@ -836,25 +845,29 @@ def remove_red_opportunities(db_path: str | None = None) -> int:
                 f"SELECT * FROM opportunities WHERE {arch_col} = 0 ORDER BY id ASC"
             ).fetchall()
         ]
-        supp_keys_to_mark: list[str] = []
         for row in active_rows:
+            status_val = _cell_str(row.get("status")) or "Active"
+            if status_val.lower() in PRESERVED_ON_EXPIRY_STATUSES:
+                continue
             score_val = _parse_int_score(row.get("match_score"))
             cat_val = _cell_str(row.get("category"))
             is_red = (score_val is not None and score_val < 50) or (cat_val.lower() == "red")
             if not is_red:
                 continue
             removed += 1
-            keys = identity.collect_opportunity_keys(row)
-            hashes = identity.candidate_hashes(
-                url=_cell_str(row.get("link")),
-                program_name=_cell_str(row.get("title")),
-                source=_cell_str(row.get("web_source")),
-                keys=keys,
-            )
-            supp_keys_to_mark.extend(hashes)
+            keys = list(identity.collect_opportunity_keys(row))
+            for extra in (_cell_str(row.get("link")), _cell_str(row.get("title"))):
+                if extra and extra not in keys:
+                    keys.append(extra)
+            if keys:
+                _mark_suppressed_on_conn(
+                    conn,
+                    keys,
+                    reason="red",
+                    now_iso=now_iso,
+                    canonical_key=_cell_str(row.get("canonical_key")),
+                )
             conn.execute("DELETE FROM opportunities WHERE id = ?", (row["id"],))
-        if supp_keys_to_mark:
-            _mark_suppressed_on_conn(conn, supp_keys_to_mark, reason="red", now_iso=now_iso)
         conn.commit()
         return removed
     except Exception:

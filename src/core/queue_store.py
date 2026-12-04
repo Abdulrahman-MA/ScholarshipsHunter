@@ -111,6 +111,7 @@ def is_processed_or_suppressed(keys: Iterable[str], db_path: str | None = None) 
     init_db(path)
     conn = sqlite3.connect(path, timeout=30.0)
     try:
+        conn.execute("PRAGMA busy_timeout=30000;")
         chunk_size = 400
         for i in range(0, len(hashes), chunk_size):
             chunk = hashes[i : i + chunk_size]
@@ -140,11 +141,17 @@ def mark_processed(keys: Iterable[str], db_path: str | None = None) -> None:
     init_db(path)
     conn = sqlite3.connect(path, timeout=30.0)
     try:
+        conn.execute("PRAGMA busy_timeout=30000;")
+        conn.execute("BEGIN IMMEDIATE")
         conn.executemany(
             "INSERT OR IGNORE INTO processed_hashes (hash) VALUES (?)",
             [(h,) for h in hashes],
         )
         conn.commit()
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
     finally:
         conn.close()
 
@@ -153,6 +160,7 @@ def mark_suppressed(
     keys: Iterable[str],
     reason: str = "cleaned",
     db_path: str | None = None,
+    canonical_key: str = "",
 ) -> None:
     hashes = _candidate_hashes(keys)
     if not hashes:
@@ -162,15 +170,30 @@ def mark_suppressed(
     now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
     conn = sqlite3.connect(path, timeout=30.0)
     try:
-        conn.executemany(
-            "INSERT OR REPLACE INTO suppressed_hashes (hash, reason, created_at) VALUES (?, ?, ?)",
-            [(h, reason, now_iso) for h in hashes],
-        )
+        conn.execute("PRAGMA busy_timeout=30000;")
+        conn.execute("BEGIN IMMEDIATE")
+        supp_cols = {
+            str(r[1]) for r in conn.execute("PRAGMA table_info(suppressed_hashes)").fetchall()
+        }
+        if "canonical_key" in supp_cols:
+            conn.executemany(
+                "INSERT OR REPLACE INTO suppressed_hashes (hash, canonical_key, reason, created_at) VALUES (?, ?, ?, ?)",
+                [(h, str(canonical_key or ""), reason, now_iso) for h in hashes],
+            )
+        else:
+            conn.executemany(
+                "INSERT OR REPLACE INTO suppressed_hashes (hash, reason, created_at) VALUES (?, ?, ?)",
+                [(h, reason, now_iso) for h in hashes],
+            )
         conn.executemany(
             "INSERT OR IGNORE INTO processed_hashes (hash) VALUES (?)",
             [(h,) for h in hashes],
         )
         conn.commit()
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
     finally:
         conn.close()
 
@@ -183,12 +206,14 @@ def claim_batch(
     worker_id: str,
     limit: int = 10,
     lease_seconds: float | int = 300,
+    max_attempts: int = 5,
     db_path: str | None = None,
 ) -> list[dict[str, Any]]:
     return store_queue.claim_batch(
         worker_id=worker_id,
         limit=limit,
         lease_seconds=lease_seconds,
+        max_attempts=max_attempts,
         db_path=_resolve_db_path(db_path),
     )
 
@@ -211,6 +236,7 @@ def ack_items(
     item_hashes: list[str],
     status: str = "done",
     reason: str = "",
+    worker_id: str | None = None,
     db_path: str | None = None,
     record_processed: bool = True,
 ) -> int:
@@ -218,6 +244,7 @@ def ack_items(
         item_hashes=item_hashes,
         status=status,
         reason=reason,
+        worker_id=worker_id,
         db_path=_resolve_db_path(db_path),
         record_processed=record_processed,
     )
@@ -228,6 +255,7 @@ def fail_item(
     error: str = "",
     requeue: bool = True,
     max_attempts: int = 5,
+    worker_id: str | None = None,
     db_path: str | None = None,
 ) -> str:
     return store_queue.fail_item(
@@ -235,6 +263,7 @@ def fail_item(
         error=error,
         requeue=requeue,
         max_attempts=max_attempts,
+        worker_id=worker_id,
         db_path=_resolve_db_path(db_path),
     )
 
@@ -442,6 +471,33 @@ def _atomic_write_json(path: str, data: list[dict[str, Any]]) -> None:
         raise
 
 
+def _backlog_item_identity(entry: dict[str, Any]) -> tuple[str, str, str]:
+    raw_link = str(
+        entry.get("link") or entry.get("url") or entry.get("canonical_url") or ""
+    ).strip()
+    canon_link = http_client.canonicalize_url(raw_link) if raw_link else ""
+    raw_title = str(
+        entry.get("title") or entry.get("Title") or entry.get("program_name") or ""
+    ).strip()
+    raw_inst = str(
+        entry.get("institution") or entry.get("Institution/Country") or entry.get("Institution") or ""
+    ).strip()
+    raw_text = str(entry.get("text") or entry.get("raw_text") or "").strip()
+
+    ckey = str(entry.get("canonical_key") or "").strip() or identity.canonical_key_for_row(
+        raw_link, raw_title, raw_inst
+    )
+    if (not ckey or ckey == "nolink::::") and raw_text:
+        ckey = f"text::{identity.raw_md5(raw_text)}"
+    if ckey == "nolink::::":
+        ckey = ""
+
+    item_hash = str(entry.get("item_hash") or "").strip() or identity.get_hash(
+        raw_link or ckey or raw_text or entry
+    )
+    return item_hash, ckey, canon_link
+
+
 def load_backlog(
     backlog_path: str | None = None,
     db_path: str | None = None,
@@ -449,11 +505,48 @@ def load_backlog(
     path = _resolve_backlog_path(backlog_path)
     with acquire_file_lock(_backlog_lock_path(path), timeout=30.0):
         items = _read_backlog_unlocked(path)
-    if items:
+    if not _should_sync_ingest_queue(backlog_path, db_path):
         return items
-    if _should_sync_ingest_queue(backlog_path, db_path):
-        return list_pending(db_path=db_path)
-    return items
+
+    pending = list_pending(limit=100000, db_path=db_path)
+    if not items:
+        return pending
+    if not pending:
+        return items
+
+    seen_hashes: set[str] = set()
+    seen_ckeys: set[str] = set()
+    seen_links: set[str] = set()
+    merged: list[dict[str, Any]] = list(items)
+    for entry in items:
+        if not isinstance(entry, dict):
+            continue
+        ihash, ckey, canon_link = _backlog_item_identity(entry)
+        if ihash:
+            seen_hashes.add(ihash)
+        if ckey:
+            seen_ckeys.add(ckey)
+        if canon_link:
+            seen_links.add(canon_link)
+
+    for p_item in pending:
+        if not isinstance(p_item, dict):
+            continue
+        ihash, ckey, canon_link = _backlog_item_identity(p_item)
+        if (
+            (ihash and ihash in seen_hashes)
+            or (ckey and ckey in seen_ckeys)
+            or (canon_link and canon_link in seen_links)
+        ):
+            continue
+        merged.append(p_item)
+        if ihash:
+            seen_hashes.add(ihash)
+        if ckey:
+            seen_ckeys.add(ckey)
+        if canon_link:
+            seen_links.add(canon_link)
+    return merged
 
 
 def save_backlog(
@@ -599,8 +692,13 @@ def remove_from_backlog(
                 _atomic_write_json(path, kept)
 
     if _should_sync_ingest_queue(backlog_path, db_path):
+        ack_targets = set(raw_targets | canon_targets | hash_targets)
+        for k in raw_targets:
+            ack_targets.add(f"text::{_raw_md5(k)}")
+            if k.lower().startswith(("http://", "https://")):
+                ack_targets.add(identity.canonical_key_for_row(k))
         acked = store_queue.ack_items(
-            list(raw_targets),
+            sorted(t for t in ack_targets if t),
             status="done",
             db_path=_resolve_db_path(db_path),
             record_processed=False,

@@ -13,6 +13,70 @@ from src.core import http_client
 from src.store import identity
 from src.store import migrate
 
+_UTC_FMT = "%Y-%m-%dT%H:%M:%S.%fZ"
+
+
+def _format_utc(ts: dt.datetime | None = None) -> str:
+    val = ts if ts is not None else dt.datetime.now(dt.timezone.utc)
+    if val.tzinfo is None:
+        val = val.replace(tzinfo=dt.timezone.utc)
+    else:
+        val = val.astimezone(dt.timezone.utc)
+    return val.strftime(_UTC_FMT)
+
+
+def _parse_utc(raw: str | None) -> dt.datetime | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = dt.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=dt.timezone.utc)
+    return parsed.astimezone(dt.timezone.utc)
+
+
+def _normalize_legacy_lease_timestamps(conn: sqlite3.Connection) -> None:
+    """Normalize any legacy ISO-8601 lease timestamps to fixed-width UTC Z strings."""
+    legacy_rows = conn.execute(
+        """
+        SELECT id, leased_at, lease_expires_at
+        FROM ingest_queue
+        WHERE status = 'leased'
+          AND (
+              (lease_expires_at IS NOT NULL AND (length(lease_expires_at) != 27 OR substr(lease_expires_at, 27, 1) != 'Z'))
+              OR (leased_at IS NOT NULL AND (length(leased_at) != 27 OR substr(leased_at, 27, 1) != 'Z'))
+          )
+        """
+    ).fetchall()
+    for row in legacy_rows:
+        new_leased = row["leased_at"]
+        new_expires = row["lease_expires_at"]
+        changed = False
+        if new_leased:
+            parsed = _parse_utc(str(new_leased))
+            if parsed is not None:
+                formatted = _format_utc(parsed)
+                if formatted != new_leased:
+                    new_leased = formatted
+                    changed = True
+        if new_expires:
+            parsed = _parse_utc(str(new_expires))
+            if parsed is not None:
+                formatted = _format_utc(parsed)
+                if formatted != new_expires:
+                    new_expires = formatted
+                    changed = True
+        if changed:
+            conn.execute(
+                "UPDATE ingest_queue SET leased_at = ?, lease_expires_at = ? WHERE id = ?",
+                (new_leased, new_expires, row["id"]),
+            )
+
 
 def _connect(db_path: str | None = None) -> sqlite3.Connection:
     path = migrate.resolve_db_path(db_path)
@@ -109,7 +173,7 @@ def enqueue_items(items: list[dict[str, Any]], db_path: str | None = None) -> di
         return stats
 
     conn = _connect(db_path)
-    now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+    now_iso = _format_utc()
     try:
         conn.execute("BEGIN IMMEDIATE")
         for item in items:
@@ -179,29 +243,52 @@ def claim_batch(
     worker_id: str,
     limit: int = 10,
     lease_seconds: float | int = 300,
+    max_attempts: int = 5,
     db_path: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Atomically claim pending or expired-lease items from ingest_queue."""
+    """Atomically dead-letter exhausted expired leases and claim pending or expired-lease items."""
     if limit <= 0:
         return []
 
     now = dt.datetime.now(dt.timezone.utc)
-    now_iso = now.isoformat()
+    now_iso = _format_utc(now)
     ttl = max(0.0, float(lease_seconds))
-    expires_iso = (now + dt.timedelta(seconds=ttl)).isoformat()
-    legacy_cutoff_iso = (now - dt.timedelta(seconds=ttl)).isoformat()
+    expires_iso = _format_utc(now + dt.timedelta(seconds=ttl))
+    legacy_cutoff_iso = _format_utc(now - dt.timedelta(seconds=ttl))
+    max_att = max(1, int(max_attempts))
 
     conn = _connect(db_path)
     claimed: list[dict[str, Any]] = []
     try:
         conn.execute("BEGIN IMMEDIATE")
+        _normalize_legacy_lease_timestamps(conn)
+        conn.execute(
+            """
+            UPDATE ingest_queue
+            SET status = 'dead',
+                lease_owner = NULL,
+                leased_by = NULL,
+                leased_at = NULL,
+                lease_expires_at = NULL,
+                last_error = COALESCE(NULLIF(last_error, ''), 'max_attempts_exceeded'),
+                updated_at = ?
+            WHERE status = 'leased'
+              AND attempts >= ?
+              AND (
+                  (lease_expires_at IS NOT NULL AND lease_expires_at <= ?)
+                  OR (lease_expires_at IS NULL AND (leased_at IS NULL OR leased_at <= ?))
+              )
+            """,
+            (now_iso, max_att, now_iso, legacy_cutoff_iso),
+        )
         rows = conn.execute(
             """
             SELECT id, canonical_key, item_hash, source, url, canonical_url, payload_json, attempts
             FROM ingest_queue
-            WHERE status = 'pending'
+            WHERE (status = 'pending' AND attempts < ?)
                OR (
                    status = 'leased'
+                   AND attempts < ?
                    AND (
                        (lease_expires_at IS NOT NULL AND lease_expires_at <= ?)
                        OR (lease_expires_at IS NULL AND (leased_at IS NULL OR leased_at <= ?))
@@ -210,7 +297,7 @@ def claim_batch(
             ORDER BY id ASC
             LIMIT ?
             """,
-            (now_iso, legacy_cutoff_iso, int(limit)),
+            (max_att, max_att, now_iso, legacy_cutoff_iso, int(limit)),
         ).fetchall()
 
         for row in rows:
@@ -259,6 +346,10 @@ def claim_batch(
                 entry["canonical_url"] = row["canonical_url"]
             claimed.append(entry)
         conn.commit()
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
     finally:
         conn.close()
     return claimed
@@ -276,8 +367,8 @@ def heartbeat_lease(
         return 0
 
     now = dt.datetime.now(dt.timezone.utc)
-    now_iso = now.isoformat()
-    expires_iso = (now + dt.timedelta(seconds=max(0.0, float(lease_seconds)))).isoformat()
+    now_iso = _format_utc(now)
+    expires_iso = _format_utc(now + dt.timedelta(seconds=max(0.0, float(lease_seconds))))
 
     conn = _connect(db_path)
     updated = 0
@@ -300,6 +391,10 @@ def heartbeat_lease(
             if cur.rowcount and cur.rowcount > 0:
                 updated += cur.rowcount
         conn.commit()
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
     finally:
         conn.close()
     return updated
@@ -309,6 +404,7 @@ def ack_items(
     item_hashes: list[str],
     status: str = "done",
     reason: str = "",
+    worker_id: str | None = None,
     db_path: str | None = None,
     record_processed: bool = True,
 ) -> int:
@@ -317,7 +413,8 @@ def ack_items(
     if not keys:
         return 0
 
-    now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+    now_iso = _format_utc()
+    fenced_worker = str(worker_id) if worker_id is not None else None
     conn = _connect(db_path)
     acked = 0
     try:
@@ -327,30 +424,58 @@ def ack_items(
         for i in range(0, len(keys), chunk_size):
             chunk = keys[i : i + chunk_size]
             placeholders = ",".join("?" for _ in chunk)
-            if record_processed:
-                matched_rows.extend(
-                    conn.execute(
-                        f"""
-                        SELECT canonical_key, item_hash, url, link, title, source
-                        FROM ingest_queue
-                        WHERE item_hash IN ({placeholders}) OR canonical_key IN ({placeholders})
-                        """,
-                        [*chunk, *chunk],
-                    ).fetchall()
+            if fenced_worker is not None:
+                if record_processed:
+                    matched_rows.extend(
+                        conn.execute(
+                            f"""
+                            SELECT canonical_key, item_hash, url, link, title, source
+                            FROM ingest_queue
+                            WHERE (item_hash IN ({placeholders}) OR canonical_key IN ({placeholders}))
+                              AND (status = 'leased' AND (lease_owner = ? OR leased_by = ?))
+                            """,
+                            [*chunk, *chunk, fenced_worker, fenced_worker],
+                        ).fetchall()
+                    )
+                cur = conn.execute(
+                    f"""
+                    UPDATE ingest_queue
+                    SET status = ?,
+                        leased_by = NULL,
+                        leased_at = NULL,
+                        lease_owner = NULL,
+                        lease_expires_at = NULL,
+                        updated_at = ?
+                    WHERE (item_hash IN ({placeholders}) OR canonical_key IN ({placeholders}))
+                      AND (status = 'leased' AND (lease_owner = ? OR leased_by = ?))
+                    """,
+                    [status, now_iso, *chunk, *chunk, fenced_worker, fenced_worker],
                 )
-            cur = conn.execute(
-                f"""
-                UPDATE ingest_queue
-                SET status = ?,
-                    leased_by = NULL,
-                    leased_at = NULL,
-                    lease_owner = NULL,
-                    lease_expires_at = NULL,
-                    updated_at = ?
-                WHERE item_hash IN ({placeholders}) OR canonical_key IN ({placeholders})
-                """,
-                [status, now_iso, *chunk, *chunk],
-            )
+            else:
+                if record_processed:
+                    matched_rows.extend(
+                        conn.execute(
+                            f"""
+                            SELECT canonical_key, item_hash, url, link, title, source
+                            FROM ingest_queue
+                            WHERE item_hash IN ({placeholders}) OR canonical_key IN ({placeholders})
+                            """,
+                            [*chunk, *chunk],
+                        ).fetchall()
+                    )
+                cur = conn.execute(
+                    f"""
+                    UPDATE ingest_queue
+                    SET status = ?,
+                        leased_by = NULL,
+                        leased_at = NULL,
+                        lease_owner = NULL,
+                        lease_expires_at = NULL,
+                        updated_at = ?
+                    WHERE item_hash IN ({placeholders}) OR canonical_key IN ({placeholders})
+                    """,
+                    [status, now_iso, *chunk, *chunk],
+                )
             if cur.rowcount and cur.rowcount > 0:
                 acked += cur.rowcount
 
@@ -365,16 +490,26 @@ def ack_items(
                         keys=[str(row["canonical_key"] or ""), str(row["item_hash"] or "")],
                     )
                 )
-            for k in keys:
-                hashes_to_record.add(k if len(k) == 32 and all(c in "0123456789abcdef" for c in k.lower()) else identity.get_hash(k))
-            conn.executemany(
-                """
-                INSERT OR IGNORE INTO processed_hashes (hash, status, reason, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                [(h, status, reason, now_iso, now_iso) for h in sorted(hashes_to_record) if h],
-            )
+            if fenced_worker is None:
+                for k in keys:
+                    hashes_to_record.add(
+                        k
+                        if len(k) == 32 and all(c in "0123456789abcdef" for c in k.lower())
+                        else identity.get_hash(k)
+                    )
+            if hashes_to_record:
+                conn.executemany(
+                    """
+                    INSERT OR IGNORE INTO processed_hashes (hash, status, reason, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    [(h, status, reason, now_iso, now_iso) for h in sorted(hashes_to_record) if h],
+                )
         conn.commit()
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
     finally:
         conn.close()
     return acked
@@ -385,6 +520,7 @@ def fail_item(
     error: str = "",
     requeue: bool = True,
     max_attempts: int = 5,
+    worker_id: str | None = None,
     db_path: str | None = None,
 ) -> str:
     """Mark an item dead if requeue=False or attempts >= max_attempts, otherwise requeue as pending."""
@@ -392,17 +528,36 @@ def fail_item(
     if not key:
         return "missing"
 
-    now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+    now_iso = _format_utc()
+    fenced_worker = str(worker_id) if worker_id is not None else None
     conn = _connect(db_path)
     try:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
-            "SELECT id, attempts FROM ingest_queue WHERE item_hash = ? OR canonical_key = ?",
+            """
+            SELECT id, status, attempts, lease_owner, leased_by
+            FROM ingest_queue
+            WHERE item_hash = ? OR canonical_key = ?
+            """,
             (key, key),
         ).fetchone()
         if row is None:
             conn.commit()
             return "missing"
+
+        current_status = str(row["status"] or "").strip().lower()
+        if current_status in ("done", "acked"):
+            conn.commit()
+            return "stale_lease" if fenced_worker is not None else current_status
+
+        if fenced_worker is not None:
+            owner_matches = (
+                str(row["lease_owner"] or "") == fenced_worker
+                or str(row["leased_by"] or "") == fenced_worker
+            )
+            if current_status != "leased" or not owner_matches:
+                conn.commit()
+                return "stale_lease"
 
         attempts = int(row["attempts"] or 0)
         if not requeue or attempts >= int(max_attempts):
@@ -439,6 +594,10 @@ def fail_item(
             result = "requeued"
         conn.commit()
         return result
+    except Exception:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
     finally:
         conn.close()
 

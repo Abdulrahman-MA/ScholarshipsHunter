@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from src.store.export_excel import export_projection
-from src.store.import_excel import import_workbook
+import importlib
+from typing import Any
+
 from src.store.identity import (
     candidate_hashes,
     canonical_key_for_row,
@@ -69,3 +70,22 @@ __all__ = [
     "upsert_profile",
     "url_hash",
 ]
+
+_LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "export_projection": ("src.store.export_excel", "export_projection"),
+    "import_workbook": ("src.store.import_excel", "import_workbook"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    if name in _LAZY_EXPORTS:
+        module_name, attr_name = _LAZY_EXPORTS[name]
+        module = importlib.import_module(module_name)
+        value = getattr(module, attr_name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

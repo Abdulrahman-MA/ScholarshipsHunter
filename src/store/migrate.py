@@ -7,6 +7,7 @@ import datetime as dt
 import os
 from pathlib import Path
 import sqlite3
+import threading
 
 from src.core import config
 from src.core import http_client
@@ -205,18 +206,34 @@ MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (2, "002_legacy_column_backfill", _apply_legacy_column_backfill),
 ]
 
+LATEST_VERSION: int = max((version for version, _, _ in MIGRATIONS), default=0)
+
+_MIGRATED_LOCK = threading.Lock()
+_MIGRATED_DBS: dict[str, tuple[int, int]] = {}
+
+
+def _db_stat_signature(abs_path: str) -> int:
+    st = os.stat(abs_path)
+    return (int(st.st_ino) << 64) ^ (int(st.st_size) << 32) ^ int(st.st_mtime_ns)
+
 
 def current_version(db_path: str | None = None) -> int:
     """Return the highest applied migration version, or 0 if uninitialized."""
     path = resolve_db_path(db_path)
     if not os.path.exists(path):
         return 0
-    conn = sqlite3.connect(path, timeout=30.0)
     try:
+        conn = sqlite3.connect(path, timeout=30.0)
+    except sqlite3.OperationalError:
+        return 0
+    try:
+        conn.execute("PRAGMA busy_timeout=30000;")
         if not _table_exists(conn, "schema_migrations"):
             return 0
         row = conn.execute("SELECT COALESCE(MAX(version), 0) FROM schema_migrations").fetchone()
         return int(row[0] or 0) if row else 0
+    except sqlite3.OperationalError:
+        return 0
     finally:
         conn.close()
 
@@ -224,6 +241,26 @@ def current_version(db_path: str | None = None) -> int:
 def apply_migrations(db_path: str | None = None) -> list[int]:
     """Apply pending schema migrations inside a BEGIN IMMEDIATE transaction."""
     path = os.path.abspath(resolve_db_path(db_path))
+    norm_path = os.path.normcase(path)
+    target_version = max((version for version, _, _ in MIGRATIONS), default=LATEST_VERSION)
+
+    if os.path.exists(path):
+        try:
+            sig = _db_stat_signature(path)
+        except OSError:
+            sig = 0
+        with _MIGRATED_LOCK:
+            cached = _MIGRATED_DBS.get(norm_path)
+        if cached is not None and cached[0] >= target_version and cached[1] == sig and sig != 0:
+            return []
+
+        existing_version = current_version(path)
+        if existing_version >= target_version:
+            if sig != 0:
+                with _MIGRATED_LOCK:
+                    _MIGRATED_DBS[norm_path] = (existing_version, sig)
+            return []
+
     parent = os.path.dirname(path)
     if parent:
         os.makedirs(parent, exist_ok=True)
@@ -257,11 +294,21 @@ def apply_migrations(db_path: str | None = None) -> list[int]:
                 (version, name, now_iso),
             )
             newly_applied.append(version)
+            applied.add(version)
         conn.commit()
+        final_version = max(applied, default=0)
     except Exception:
         if conn.in_transaction:
             conn.rollback()
         raise
     finally:
         conn.close()
+
+    try:
+        final_sig = _db_stat_signature(path)
+    except OSError:
+        final_sig = 0
+    if final_sig != 0 and final_version >= target_version:
+        with _MIGRATED_LOCK:
+            _MIGRATED_DBS[norm_path] = (final_version, final_sig)
     return newly_applied
