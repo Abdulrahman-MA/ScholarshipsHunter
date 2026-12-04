@@ -22,12 +22,16 @@ from . import tracker
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = REPO_ROOT / "data"
 STATE_PATH = DATA_DIR / "desktop_state.json"
-VENV_PYTHON = REPO_ROOT / ".venv" / "Scripts" / "python.exe"
+IS_WIN = os.name == "nt"
+VENV_PYTHON = (
+    REPO_ROOT / ".venv" / "Scripts" / "python.exe"
+    if IS_WIN
+    else REPO_ROOT / ".venv" / "bin" / "python"
+)
 LOG_CAP = 5000
 SCHEDULE_TASK_MARK = "rundaily.bat"
 SCHEDULE_CACHE_S = 60
 
-IS_WIN = os.name == "nt"
 CREATE_NO_WINDOW = 0x08000000 if IS_WIN else 0
 CREATE_NEW_CONSOLE = 0x00000010 if IS_WIN else 0
 
@@ -103,7 +107,7 @@ TASKS: dict[str, Task] = {t.key: t for t in [
          (Arg("url", "Scholarship URL", "", "url"),)),
     Task("source_provenance", "Source Provenance Audit", "B1 SQLite Audit",
          lambda a: ["src/sources/cli.py", "provenance", "--output", a["output"]],
-         (Arg("output", "Report path", "data/reports/source_provenance.md", "text"),)),
+         (Arg("output", "Report path", "data/reports/source_provenance.md", "report_path"),)),
     Task("upstream_backfill", "Upstream Direct Backfill", "B3 Direct Feeds",
          lambda a: ["src/sources/cli.py", "backfill", "--source", a["source"], "--limit", a["limit"], "--enqueue"],
          (Arg("source", "Source key or 'all'", "all", "slug"), Arg("limit", "Items per source", "25", "int"))),
@@ -142,6 +146,31 @@ def validate_args(task: Task, args: Any) -> dict[str, str]:
             if len(value) > 2000 or not _URL.match(value):
                 raise ValueError("Enter a valid http(s) URL")
             http_client.validate_public_http_url(value, allow_loopback=False)
+        elif arg.kind == "report_path":
+            if (
+                not value
+                or value.startswith("-")
+                or "\x00" in value
+                or ".." in Path(value.replace("\\", "/")).parts
+            ):
+                raise ValueError(f"{arg.label} must be a Markdown report path inside data/reports/")
+            raw_path = Path(value)
+            candidate = raw_path if raw_path.is_absolute() else (REPO_ROOT / raw_path)
+            try:
+                resolved = candidate.resolve()
+                reports_root = (DATA_DIR / "reports").resolve()
+                repo_root = REPO_ROOT.resolve()
+            except OSError as exc:
+                raise ValueError(f"Invalid report path: {value}") from exc
+            if (
+                resolved == reports_root
+                or not resolved.is_relative_to(reports_root)
+                or resolved.suffix.lower() != ".md"
+            ):
+                raise ValueError(f"{arg.label} must be a .md file inside data/reports/")
+            value = resolved.relative_to(repo_root).as_posix()
+        else:
+            raise ValueError(f"Unsupported argument kind: {arg.kind}")
         out[arg.name] = value
     return out
 
@@ -382,6 +411,14 @@ def daily_schedule(force: bool = False) -> dict:
         return dict(_sched_cache["value"])
 
 
+def _decode_console_bytes(raw: bytes) -> str:
+    encoding = "oem" if sys.platform == "win32" else "utf-8"
+    try:
+        return raw.decode(encoding, errors="replace")
+    except LookupError:
+        return raw.decode("utf-8", errors="replace")
+
+
 def _query_schedule() -> dict:
     result: dict[str, Any] = {"enabled": False, "time": None, "next_run": None, "task_name": None}
     if not IS_WIN:
@@ -391,7 +428,7 @@ def _query_schedule() -> dict:
                               capture_output=True, timeout=20, creationflags=CREATE_NO_WINDOW)
     except (OSError, subprocess.SubprocessError):
         return result
-    return parse_schedule_csv(proc.stdout.decode("oem", errors="replace"))
+    return parse_schedule_csv(_decode_console_bytes(proc.stdout or b""))
 
 
 def parse_schedule_csv(text: str) -> dict:
@@ -458,6 +495,6 @@ def set_daily(enabled: bool, at: Any = None, run: Callable = subprocess.run) -> 
         proc = run(cmd, capture_output=True, timeout=30, creationflags=CREATE_NO_WINDOW)
         if proc.returncode != 0:
             raw = (proc.stderr or b"") + (proc.stdout or b"")
-            msg = raw.decode("oem", errors="replace").strip() if isinstance(raw, bytes) else str(raw)
+            msg = _decode_console_bytes(raw).strip() if isinstance(raw, bytes) else str(raw).strip()
             raise RuntimeError(msg or f"schtasks failed with exit code {proc.returncode}")
     return daily_schedule(force=True)

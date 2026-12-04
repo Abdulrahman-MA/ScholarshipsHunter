@@ -227,12 +227,16 @@ def test_fetch_url_and_fetch_json_follow_redirects():
     t.start()
     try:
         base = f"http://127.0.0.1:{srv.server_address[1]}"
-        final_url, body, status = http_client.fetch_url(f"{base}/short", timeout=5.0)
+        final_url, body, status = http_client.fetch_url(
+            f"{base}/short", timeout=5.0, allow_loopback=True
+        )
         assert status == 200
         assert final_url.endswith("/final")
         assert json.loads(body)["item"] == "physics"
 
-        j_url, data = http_client.fetch_json(f"{base}/short", timeout=5.0)
+        j_url, data = http_client.fetch_json(
+            f"{base}/short", timeout=5.0, allow_loopback=True
+        )
         assert j_url.endswith("/final")
         assert data == {"ok": True, "item": "physics"}
     finally:

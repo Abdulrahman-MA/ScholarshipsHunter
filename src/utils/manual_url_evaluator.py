@@ -17,6 +17,23 @@ from scrapers.opportunitygenie import resolve_opportunitygenie_uuid
 RE_OG_SHARE = re.compile(r"opportunitygenie\.org/s/([0-9a-fA-F-]+)", re.IGNORECASE)
 
 
+def _install_ssrf_route_guard(page) -> None:
+    def _guard_route(route) -> None:
+        req_url = route.request.url
+        low = req_url.strip().lower()
+        if low.startswith(("data:", "blob:", "about:")):
+            route.continue_()
+            return
+        try:
+            http_client.validate_public_http_url(req_url, allow_loopback=False)
+        except ValueError:
+            route.abort("blockedbyclient")
+            return
+        route.continue_()
+
+    page.route("**/*", _guard_route)
+
+
 def evaluate_manual_url(raw_url: str) -> int:
     url = str(raw_url or "").strip()
     if not url:
@@ -79,6 +96,7 @@ def evaluate_manual_url(raw_url: str) -> int:
             try:
                 page_html = ""
                 body_text = ""
+                final_url = http_client.validate_public_http_url(final_url, allow_loopback=False)
                 with sync_playwright() as p:
                     browser = p.chromium.launch_persistent_context(
                         user_data_dir=user_data_dir,
@@ -93,6 +111,7 @@ def evaluate_manual_url(raw_url: str) -> int:
                         from playwright_stealth import Stealth
 
                         Stealth().apply_stealth_sync(page)
+                        _install_ssrf_route_guard(page)
 
                         page.goto(final_url, wait_until="domcontentloaded", timeout=25000)
                         time.sleep(2.5)

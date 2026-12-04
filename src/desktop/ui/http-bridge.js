@@ -14,6 +14,11 @@
   } catch (_) {
     return;
   }
+  try {
+    if (window.history && window.history.replaceState) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+  } catch (_) {}
 
   function remote(name) {
     return function () {

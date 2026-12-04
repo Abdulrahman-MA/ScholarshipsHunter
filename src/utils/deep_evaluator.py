@@ -23,11 +23,13 @@ from src.store import export_excel, identity, import_excel, writer
 if __package__ and __package__.startswith("src."):
     from src.core import config
     from src.core import dates
+    from src.core import http_client
     from src.core import matcher
 else:
     sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from core import config
     from core import dates
+    from core import http_client
     from core import matcher
 
 EXCEL_FILE: str | None = None
@@ -189,7 +191,7 @@ def save_df_safely(
         writer.upsert_opportunities(
             merged_rows,
             db_path=target_db,
-            source_default="deep_evaluator",
+            source_default="",
             evaluation_model="deep_evaluator",
         )
 
@@ -207,6 +209,23 @@ def save_df_safely(
             print(f"  [!] CRITICAL: PermissionError saving {abs_excel}. Please close Excel!")
             return False
     return False
+
+
+def _install_ssrf_route_guard(page) -> None:
+    def _guard_route(route) -> None:
+        req_url = route.request.url
+        low = req_url.strip().lower()
+        if low.startswith(("data:", "blob:", "about:")):
+            route.continue_()
+            return
+        try:
+            http_client.validate_public_http_url(req_url, allow_loopback=False)
+        except ValueError:
+            route.abort("blockedbyclient")
+            return
+        route.continue_()
+
+    page.route("**/*", _guard_route)
 
 
 def run(limit=None, all_sources=True, auto=False) -> bool:
@@ -329,6 +348,7 @@ def run(limit=None, all_sources=True, auto=False) -> bool:
                 from playwright_stealth import Stealth
 
                 Stealth().apply_stealth_sync(page)
+                _install_ssrf_route_guard(page)
 
                 for count, idx in enumerate(target_indices, 1):
                     row = df.loc[idx]
@@ -341,6 +361,7 @@ def run(limit=None, all_sources=True, auto=False) -> bool:
                     print(f"  -> Visiting: {url}")
 
                     try:
+                        url = http_client.validate_public_http_url(url, allow_loopback=False)
                         page.goto(url, wait_until="domcontentloaded", timeout=20000)
                         time.sleep(1.5)
                         body_text = page.locator("body").inner_text()
