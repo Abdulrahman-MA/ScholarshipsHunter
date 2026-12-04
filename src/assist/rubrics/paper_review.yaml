@@ -1,0 +1,86 @@
+id: paper_review
+name: Academic Paper & Manuscript Review Rubric
+version: "1.0"
+description: Evaluates research papers, preprints, and technical drafts on problem framing, methodology rigor, evidence quality, reproducibility, and presentation.
+criteria:
+  - id: problem_framing
+    name: Problem Framing & Contribution
+    weight: 0.20
+    description: Defines the research gap, clear hypotheses or research questions, and explicit novel contributions relative to prior work.
+    positive_signals:
+      - contribution
+      - gap
+      - hypothesis
+      - research question
+      - prior work
+      - literature
+      - motivate
+      - problem
+      - novel
+    required_evidence: true
+
+  - id: methodology_rigor
+    name: Methodology & Analytical Rigor
+    weight: 0.25
+    description: Justifies experimental, theoretical, or computational design choices, baselines, assumptions, and statistical or mathematical controls.
+    positive_signals:
+      - method
+      - methodology
+      - baseline
+      - assumption
+      - equation
+      - algorithm
+      - ablation
+      - control
+      - validation
+      - sensitivity
+    required_evidence: true
+
+  - id: evidence_results
+    name: Evidence & Results Support
+    weight: 0.25
+    description: Supports claims with quantitative results, error bounds, significance metrics, tables, or figures without overclaiming.
+    positive_signals:
+      - result
+      - table
+      - figure
+      - significant
+      - confidence interval
+      - error
+      - benchmark
+      - accuracy
+      - measured
+      - observed
+    required_evidence: true
+
+  - id: reproducibility_limitations
+    name: Reproducibility & Limitations
+    weight: 0.15
+    description: Documents datasets, hyperparameters, code/data availability, and candidly discusses limitations and threats to validity.
+    positive_signals:
+      - limitation
+      - reproducible
+      - reproducibility
+      - dataset
+      - parameter
+      - code available
+      - open-source
+      - repository
+      - assumption
+      - scope
+    required_evidence: true
+
+  - id: clarity_presentation
+    name: Clarity & Presentation
+    weight: 0.15
+    description: Organizes sections logically with well-defined notation, concise prose, and clear figures/captions.
+    positive_signals:
+      - section
+      - notation
+      - summary
+      - conclusion
+      - defined as
+      - appendix
+      - structure
+      - figure
+    required_evidence: false

@@ -1,0 +1,88 @@
+id: sop_review
+name: Statement of Purpose (SOP) Review Rubric
+version: "1.0"
+description: Evaluates graduate scholarship and fellowship Statements of Purpose for research alignment, preparation, specificity, career impact, and writing clarity.
+criteria:
+  - id: motivation_alignment
+    name: Motivation & Academic Alignment
+    weight: 0.25
+    description: Clearly articulates intellectual motivation, research curiosity, and alignment with the target discipline.
+    positive_signals:
+      - motivation
+      - research interest
+      - driven by
+      - physics
+      - computational
+      - theoretical
+      - fundamental questions
+      - inspired by
+      - long-standing interest
+    required_evidence: true
+
+  - id: research_preparation
+    name: Research & Technical Preparation
+    weight: 0.25
+    description: Demonstrates concrete prior research experience, technical methods, publications, thesis work, or quantitative outcomes.
+    positive_signals:
+      - research
+      - thesis
+      - publication
+      - manuscript
+      - simulation
+      - model
+      - experiment
+      - data analysis
+      - python
+      - methodology
+      - supervisor
+      - laboratory
+    required_evidence: true
+
+  - id: program_specificity
+    name: Program & Faculty Specificity
+    weight: 0.20
+    description: Names concrete host labs, faculty advisors, coursework, or unique program resources and explains mutual fit.
+    positive_signals:
+      - professor
+      - lab
+      - group
+      - curriculum
+      - fellowship
+      - institute
+      - university
+      - collaborate
+      - facility
+      - advisor
+    required_evidence: true
+
+  - id: career_impact
+    name: Career Trajectory & Broader Impact
+    weight: 0.15
+    description: Connects the proposed degree or fellowship to clear post-graduation research, academic, or societal goals.
+    positive_signals:
+      - career
+      - future
+      - goal
+      - impact
+      - contribute
+      - long-term
+      - postdoctoral
+      - academia
+      - leadership
+      - community
+    required_evidence: true
+
+  - id: clarity_structure
+    name: Clarity, Structure & Tone
+    weight: 0.15
+    description: Uses logical narrative transitions, concise academic prose, and concrete statements rather than vague platitudes.
+    positive_signals:
+      - specifically
+      - furthermore
+      - consequently
+      - therefore
+      - objective
+      - demonstrated
+      - resulted in
+      - building on
+    required_evidence: false
