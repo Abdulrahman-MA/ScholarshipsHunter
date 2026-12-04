@@ -1,0 +1,38 @@
+id: "physics_msc_template"
+name: "Physics MSc / Direct PhD Applicant"
+degree_held: "B.Sc."
+field: "Theoretical and High-Energy Physics"
+target_degrees:
+  - "MSc"
+  - "Direct PhD"
+  - "Internship"
+target_fields:
+  - "Theoretical Physics"
+  - "High-Energy Physics"
+  - "Astrophysics"
+  - "Plasma Physics"
+  - "Computational Physics"
+citizenship: "Egyptian"
+gpa: 3.08
+gpa_scale: 4.0
+funding_requirement: "full"
+languages:
+  - "English"
+  - "Arabic"
+english_test: "None"
+gre_score: null
+ready_documents:
+  - "CV"
+  - "Transcript"
+  - "Bachelor Degree Certificate"
+  - "Recommendation Letters"
+constraints:
+  require_full_funding: true
+  allow_phd_only_without_msc: false
+  max_application_fee_usd: 0
+summary: >-
+  B.Sc. graduate in Theoretical and High-Energy Physics targeting fully funded
+  MSc, Direct PhD, and research internship opportunities across theoretical,
+  high-energy, astrophysical, plasma, and computational physics. Requires full
+  funding and zero application fees; does not currently hold IELTS/TOEFL or GRE
+  scores.

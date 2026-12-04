@@ -199,6 +199,12 @@ def _cmd_ai(args: argparse.Namespace, _recorder: telemetry.RunRecorder) -> int:
     return int(ai_cli.main(list(args.argv)))
 
 
+def _cmd_assist(args: argparse.Namespace, _recorder: telemetry.RunRecorder) -> int:
+    from src.assist import cli as assist_cli
+
+    return int(assist_cli.main(list(args.argv)))
+
+
 def _cmd_baseline(args: argparse.Namespace, _recorder: telemetry.RunRecorder) -> int:
     if args.output:
         summary = telemetry.write_baseline_report(
@@ -233,7 +239,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the unified CLI argument parser for ``python -m src.cli``."""
     parser = argparse.ArgumentParser(
         prog="python -m src.cli",
-        description="Unified ScholarshipsHunter CLI for ingestion, evaluation, export, cleaning, analytics, sources, baseline, and desktop UI.",
+        description="Unified ScholarshipsHunter CLI for ingestion, evaluation, export, cleaning, analytics, sources, AI, assist, baseline, and desktop UI.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -340,6 +346,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_ai.add_argument("argv", nargs=argparse.REMAINDER)
     p_ai.set_defaults(func=_cmd_ai)
 
+    p_assist = sub.add_parser(
+        "assist",
+        add_help=False,
+        help="Forward subcommands to paper/SOP review, profiles, checklist & ICS CLI (src.assist.cli).",
+    )
+    p_assist.add_argument("argv", nargs=argparse.REMAINDER)
+    p_assist.set_defaults(func=_cmd_assist)
+
     p_baseline = sub.add_parser("baseline", help="Measure live baseline metrics and write/print report.")
     p_baseline.add_argument("--db", default=None, help="Path to SQLite database.")
     p_baseline.add_argument("--output", default=None, help="Write Markdown baseline report to path.")
@@ -360,7 +374,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-_FORWARDED_SUBCOMMANDS = ("analytics", "sources", "ai", "desktop")
+_FORWARDED_SUBCOMMANDS = ("analytics", "sources", "ai", "assist", "desktop")
 
 
 def _dispatch_forwarded(command: str, rest: list[str]) -> int:
@@ -376,6 +390,10 @@ def _dispatch_forwarded(command: str, rest: list[str]) -> int:
         from src.ai import cli as ai_cli
 
         return int(ai_cli.main(rest))
+    if command == "assist":
+        from src.assist import cli as assist_cli
+
+        return int(assist_cli.main(rest))
     if command == "desktop":
         from src.desktop import __main__ as desktop_main
 

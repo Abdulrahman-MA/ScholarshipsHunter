@@ -1,0 +1,41 @@
+id: "cs_phd_template"
+name: "Computer Science / ML PhD Applicant"
+degree_held: "M.Sc."
+field: "Computer Science and Machine Learning"
+target_degrees:
+  - "PhD"
+  - "Postdoc"
+  - "Research Fellowship"
+target_fields:
+  - "Computer Science"
+  - "Machine Learning"
+  - "Artificial Intelligence"
+  - "Data Science"
+  - "Distributed Systems"
+citizenship: "EU/International"
+gpa: 3.75
+gpa_scale: 4.0
+funding_requirement: "partial_or_full"
+languages:
+  - "English"
+english_test: "IELTS 7.5"
+gre_score: 325
+ready_documents:
+  - "CV"
+  - "Transcript"
+  - "Bachelor Degree Certificate"
+  - "Master Degree Certificate"
+  - "Recommendation Letters"
+  - "SOP"
+  - "Research Proposal"
+  - "IELTS Certificate"
+  - "GRE Score Report"
+constraints:
+  require_full_funding: false
+  allow_phd_only_without_msc: true
+  max_application_fee_usd: 100
+summary: >-
+  M.Sc. graduate in Computer Science and Machine Learning targeting PhD,
+  Postdoc, and Research Fellowship opportunities in ML, AI, Data Science, and
+  Distributed Systems. Holds IELTS 7.5 and GRE 325, accepts partial or full
+  funding, and permits application fees up to USD 100.
