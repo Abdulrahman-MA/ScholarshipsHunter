@@ -1,7 +1,7 @@
 # `src/assist` — Paper/SOP Review, Applicant Profiles, Readiness Checklists & ICS Export
 
 ## Purpose
-Implements the Phase 4 Epic D (`D2`–`D3`, Decision `D7`) local-only application and document assistance subsystem: YAML-rubric Statement of Purpose (SOP) / paper review with verified verbatim evidence spans and contradiction detection (`review.py`, `rubrics/*.yaml`), Pydantic-validated applicant profile schemas and credential-key guardrails (`profiles.py`, `config/profiles/*.yaml`), read-only opportunity requirement extraction, readiness checklist evaluation, and RFC 5545 `.ics` deadline export (`applier.py`), and CLI (`cli.py`, `__main__.py`).
+Implements the Phase 4 Epic D (`D2`–`D3`) local-only application and document assistance subsystem: YAML-rubric Statement of Purpose (SOP) / paper review with verified verbatim evidence spans and contradiction detection (`review.py`, `rubrics/*.yaml`), Pydantic-validated applicant profile schemas and credential-key guardrails (`profiles.py`, `config/profiles/*.yaml`), read-only opportunity requirement extraction, readiness checklist evaluation, and RFC 5545 `.ics` deadline export (`applier.py`), and CLI (`cli.py`, `__main__.py`). (Note: Decision `D7` covers the `D1` embedding store in `src/ai/embed.py`.)
 
 ## File Inventory & Public Contracts
 
@@ -20,7 +20,7 @@ Implements the Phase 4 Epic D (`D2`–`D3`, Decision `D7`) local-only applicatio
 
 ## Hard Safety Boundaries & Key Invariants
 1. **Zero Network Requests & Zero Form Submissions:** `src/assist/` contains no HTTP, socket, or browser automation imports (`review.py`, `profiles.py`, `applier.py`, `cli.py`). It performs zero network requests and zero form submissions — `applier.py` is strictly local readiness evaluation and `.ics` calendar generation.
-2. **Credential & Sensitive-Key Rejection:** `ApplicantProfileData` and `profiles.py` (`_assert_no_forbidden_keys`) normalize key names and raise `ValueError` if any forbidden key (`password`, `passwd`, `secret`, `token`, `cookie`, `api_key`, `apikey`, `auth_token`, `credit_card`, `ssn`, `passport_number`) appears anywhere in a YAML/JSON profile, nested `constraints`, or SQLite `constraints_json`.
+2. **Credential & Sensitive-Key Rejection:** `ApplicantProfileData` and `profiles.py` (`_assert_no_forbidden_keys`) normalize key names and raise `ValueError` if any forbidden key (`password`, `passwd`, `secret`, `token`, `cookie`, `api_key`, `apikey`, `auth_token`, `credit_card`, `ssn`, `passport_number`, or matching substrings such as `groq_api_key` / `session_cookie`) or secret token prefixes (`gsk_`, `AIza`, `sk-`, `Bearer `) appear anywhere in a YAML/JSON profile, nested `constraints`, or SQLite `constraints_json`.
 3. **Read-Only Opportunity & Profile Reads:** `load_opportunity_from_store`, `_load_dated_opportunities_readonly`, and `_open_readonly_sqlite` open SQLite with `?mode=ro`; the sole DB write helper is `save_profile_to_store` -> `src.store.writer.upsert_profile`.
 4. **Verified Verbatim Evidence & Local Claim Checking:** `extract_evidence_spans` and `_normalize_llm_payload` verify `document_text[start_char:end_char] == quote` (`verified_in_document=True`), falling back to local span extraction if an injected `llm_review_fn` returns unverified quotes; `export_ics_calendar` writes `.ics` atomically via temp file + `os.replace`.
 

@@ -3,7 +3,7 @@
 ## Purpose
 Top-level source tree for ScholarshipsHunter: modular 5-stage ingestion/hydration/evaluation/persistence/export pipeline (`src/pipeline/`), unified CLI (`src/cli.py`), JSONL run telemetry & live baseline benchmarking (`src/telemetry.py`), System-1 gating, tiered extraction & Parquet/DuckDB semantic embeddings (`src/ai/`), local paper/SOP review, applicant profiles, readiness checklists & ICS export (`src/assist/`), direct upstream backfill & source provenance/pruning, leased queueing, canonical SQLite WAL storage + Excel projection, Parquet/DuckDB analytics, lifecycle maintenance utilities, and the local desktop/browser UI.
 
-## Child Subsystem Contracts (Peanuts)
+## Child Subsystem Contracts
 | Subsystem | Contract | Responsibility |
 | --- | --- | --- |
 | `src/ai/` | [ai/README.md](ai/README.md) | Model registry & health checks (`config/models.yaml`, `registry.py`), shared prompt builder (`prompts.py`), System-1 `DecisionGate` (`decisions.py`), fast/strong tiered extraction (`extract.py`), Parquet/DuckDB semantic embeddings & near-duplicate detection (`embed.py`), frozen SHA-256 gold harness (`gold.py`), and `python -m src.ai` CLI (`cli.py`). |
@@ -24,7 +24,7 @@ Wraps every invocation in `telemetry.RunRecorder(f"cli:{command}")` and dispatch
 - `ingest [--sources S] [--timeout N]`: Runs Stage 1 concurrent scraping via `src.pipeline.ingest.run_ingest`.
 - `evaluate [--limit N] [--mode backlog|portals] [--sleep S] [--tiered]`: Optionally harvests `portal_feeds` (`--mode portals`) and runs Stage 3 `src.pipeline.evaluate.evaluate_backlog` (passing `use_decision_gate=True` when `--tiered` is set).
 - `export [--output PATH] [--db PATH] [--lake] [--lake-dir PATH]`: Runs Stage 5 `src.pipeline.export.run_export` (Excel projection + optional Parquet lake).
-- `run-all [--sources S] [--skip-eval] [--limit N] [--lake]`: Executes `ingest` -> conditional `evaluate` (when `has_ai_backend()`) -> optional `export --lake`.
+- `run-all [--sources S] [--skip-eval] [--limit N] [--tiered] [--lake]`: Executes `ingest` -> conditional `evaluate` (when `has_ai_backend()`, forwarding `--tiered`) -> optional `export --lake`.
 - `clean [--auto] [--keep-expired] [--keep-red] [--keep-done] [--excel PATH]`: Runs `src.utils.clean_excel.clean_tracker` (or `src.store.writer.clean_store` when no tracker/opportunities exist).
 - `analytics ...`, `sources ...`, `ai ...`, `assist ...`, `desktop ...`: Forwards remaining arguments to `src.analytics.cli.main`, `src.sources.cli.main`, `src.ai.cli.main`, `src.assist.cli.main`, and `src.desktop.__main__.main`.
 - `baseline [--db PATH] [--output PATH] [--telemetry PATH] [--no-lake] [--no-excel] [--json]`: Runs non-destructive `telemetry.measure_live_baseline` (or `write_baseline_report`) and prints Markdown or JSON.
@@ -40,7 +40,7 @@ Wraps every invocation in `telemetry.RunRecorder(f"cli:{command}")` and dispatch
 - Wraps execution in `telemetry.RunRecorder(f"main:{args.mode}")`, invokes `src/scrapers/portal_feeds.py --portal all --pages 2 --include-seeds --no-eval` when `--mode portals`, and delegates backlog evaluation (locking, `<10`-word / duplicate / expired filtering, `<75`-word hydration, batch flush every `5` items, and DLQ routing) to `src.pipeline.evaluate.evaluate_backlog` while preserving module-level helper shims (`_is_aggregator_url`, `_enrich_application_link`, `_collect_msg_keys`, `_flush_evaluated`).
 
 ## High-Level Dataflow
-```
+```text
   [src/cli.py] / [../run_all.py] / [src/main.py]  ──▶  [src/telemetry.py] (data/telemetry/runs.jsonl)
          │
          ▼
@@ -60,7 +60,7 @@ Wraps every invocation in `telemetry.RunRecorder(f"cli:{command}")` and dispatch
 
 ## Related Repository Entrypoints
 - Async multi-scraper + backlog orchestrator (delegates to `pipeline.ingest.run_ingest`, `pipeline.evaluate.has_ai_backend`, `src/main.py --mode backlog`, and `telemetry.RunRecorder("run_all")`): [../run_all.py](../run_all.py)
-- Automated test suite directory: [../tests/](../tests/) (`test_core_pipeline.py`, `test_desktop.py`, `test_desktop_live.py`, `test_portal_harvester.py`)
+- Automated test suite directory: [../tests/](../tests/) (`283` offline tests across `11` suites: `test_core_pipeline.py`, `test_desktop.py`, `test_desktop_live.py`, `test_epic_a_platform.py`, `test_epic_b_sources.py`, `test_epic_c_ai_tiering.py`, `test_epic_d_assistants.py`, `test_phase0_foundation.py`, `test_portal_harvester.py`, `test_post_phase4_hardening.py`, `test_store_and_hardening.py`)
 
 ## Verification Command
 ```powershell
