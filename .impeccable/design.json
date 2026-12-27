@@ -1,0 +1,862 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-26T22:28:54Z",
+  "title": "Design System: Scholarships Hunter",
+  "extensions": {
+    "colorMeta": {
+      "accent": {
+        "role": "primary",
+        "displayName": "Deep Cerulean",
+        "canonical": "oklch(50.0% 0.119 242.7)",
+        "tonalRamp": [
+          "oklch(16.0% 0.050 242.7)",
+          "oklch(27.0% 0.081 242.7)",
+          "oklch(38.0% 0.105 242.7)",
+          "oklch(50.0% 0.119 242.7)",
+          "oklch(62.0% 0.115 242.7)",
+          "oklch(74.0% 0.091 242.7)",
+          "oklch(86.0% 0.057 242.7)",
+          "oklch(95.0% 0.026 242.7)"
+        ]
+      },
+      "accent-hover": {
+        "role": "primary",
+        "displayName": "Cerulean Deep",
+        "canonical": "oklch(44.3% 0.100 240.8)",
+        "tonalRamp": [
+          "oklch(16.0% 0.042 240.8)",
+          "oklch(27.0% 0.068 240.8)",
+          "oklch(38.0% 0.088 240.8)",
+          "oklch(50.0% 0.100 240.8)",
+          "oklch(62.0% 0.096 240.8)",
+          "oklch(74.0% 0.076 240.8)",
+          "oklch(86.0% 0.048 240.8)",
+          "oklch(95.0% 0.022 240.8)"
+        ]
+      },
+      "accent-bright": {
+        "role": "primary",
+        "displayName": "Cerulean Focus",
+        "canonical": "oklch(58.8% 0.139 242.0)",
+        "tonalRamp": [
+          "oklch(16.0% 0.058 242.0)",
+          "oklch(27.0% 0.094 242.0)",
+          "oklch(38.0% 0.122 242.0)",
+          "oklch(50.0% 0.139 242.0)",
+          "oklch(62.0% 0.133 242.0)",
+          "oklch(74.0% 0.106 242.0)",
+          "oklch(86.0% 0.067 242.0)",
+          "oklch(95.0% 0.031 242.0)"
+        ]
+      },
+      "accent-tint": {
+        "role": "primary",
+        "displayName": "Sky Wash",
+        "canonical": "oklch(95.1% 0.025 236.8)",
+        "tonalRamp": [
+          "oklch(16.0% 0.011 236.8)",
+          "oklch(27.0% 0.017 236.8)",
+          "oklch(38.0% 0.022 236.8)",
+          "oklch(50.0% 0.025 236.8)",
+          "oklch(62.0% 0.024 236.8)",
+          "oklch(74.0% 0.019 236.8)",
+          "oklch(86.0% 0.012 236.8)",
+          "oklch(95.0% 0.006 236.8)"
+        ]
+      },
+      "accent-border": {
+        "role": "primary",
+        "displayName": "Sky Border",
+        "canonical": "oklch(82.8% 0.101 230.3)",
+        "tonalRamp": [
+          "oklch(16.0% 0.043 230.3)",
+          "oklch(27.0% 0.069 230.3)",
+          "oklch(38.0% 0.089 230.3)",
+          "oklch(50.0% 0.101 230.3)",
+          "oklch(62.0% 0.097 230.3)",
+          "oklch(74.0% 0.077 230.3)",
+          "oklch(86.0% 0.049 230.3)",
+          "oklch(95.0% 0.022 230.3)"
+        ]
+      },
+      "rail-bg": {
+        "role": "neutral",
+        "displayName": "Fjord Slate",
+        "canonical": "oklch(27.3% 0.044 238.3)",
+        "tonalRamp": [
+          "oklch(16.0% 0.018 238.3)",
+          "oklch(27.0% 0.030 238.3)",
+          "oklch(38.0% 0.038 238.3)",
+          "oklch(50.0% 0.044 238.3)",
+          "oklch(62.0% 0.042 238.3)",
+          "oklch(74.0% 0.033 238.3)",
+          "oklch(86.0% 0.021 238.3)",
+          "oklch(95.0% 0.010 238.3)"
+        ]
+      },
+      "rail-deep": {
+        "role": "neutral",
+        "displayName": "Abyssal Slate",
+        "canonical": "oklch(23.3% 0.037 238.3)",
+        "tonalRamp": [
+          "oklch(16.0% 0.015 238.3)",
+          "oklch(27.0% 0.025 238.3)",
+          "oklch(38.0% 0.032 238.3)",
+          "oklch(50.0% 0.037 238.3)",
+          "oklch(62.0% 0.035 238.3)",
+          "oklch(74.0% 0.028 238.3)",
+          "oklch(86.0% 0.018 238.3)",
+          "oklch(95.0% 0.008 238.3)"
+        ]
+      },
+      "rail-surface": {
+        "role": "neutral",
+        "displayName": "Harbor Slate",
+        "canonical": "oklch(33.3% 0.055 237.9)",
+        "tonalRamp": [
+          "oklch(16.0% 0.023 237.9)",
+          "oklch(27.0% 0.037 237.9)",
+          "oklch(38.0% 0.048 237.9)",
+          "oklch(50.0% 0.055 237.9)",
+          "oklch(62.0% 0.053 237.9)",
+          "oklch(74.0% 0.042 237.9)",
+          "oklch(86.0% 0.026 237.9)",
+          "oklch(95.0% 0.012 237.9)"
+        ]
+      },
+      "rail-border": {
+        "role": "neutral",
+        "displayName": "Sound Divider",
+        "canonical": "oklch(39.5% 0.061 236.9)",
+        "tonalRamp": [
+          "oklch(16.0% 0.026 236.9)",
+          "oklch(27.0% 0.042 236.9)",
+          "oklch(38.0% 0.054 236.9)",
+          "oklch(50.0% 0.061 236.9)",
+          "oklch(62.0% 0.059 236.9)",
+          "oklch(74.0% 0.047 236.9)",
+          "oklch(86.0% 0.029 236.9)",
+          "oklch(95.0% 0.013 236.9)"
+        ]
+      },
+      "rail-ink": {
+        "role": "neutral",
+        "displayName": "Frost White",
+        "canonical": "oklch(97.1% 0.008 241.7)",
+        "tonalRamp": [
+          "oklch(16.0% 0.003 241.7)",
+          "oklch(27.0% 0.005 241.7)",
+          "oklch(38.0% 0.007 241.7)",
+          "oklch(50.0% 0.008 241.7)",
+          "oklch(62.0% 0.008 241.7)",
+          "oklch(74.0% 0.006 241.7)",
+          "oklch(86.0% 0.004 241.7)",
+          "oklch(95.0% 0.002 241.7)"
+        ]
+      },
+      "rail-muted": {
+        "role": "neutral",
+        "displayName": "Mist Slate",
+        "canonical": "oklch(84.1% 0.039 231.1)",
+        "tonalRamp": [
+          "oklch(16.0% 0.016 231.1)",
+          "oklch(27.0% 0.027 231.1)",
+          "oklch(38.0% 0.034 231.1)",
+          "oklch(50.0% 0.039 231.1)",
+          "oklch(62.0% 0.038 231.1)",
+          "oklch(74.0% 0.030 231.1)",
+          "oklch(86.0% 0.019 231.1)",
+          "oklch(95.0% 0.009 231.1)"
+        ]
+      },
+      "rail-hover": {
+        "role": "neutral",
+        "displayName": "Fjord Hover",
+        "canonical": "oklch(34.8% 0.057 237.7)",
+        "tonalRamp": [
+          "oklch(16.0% 0.024 237.7)",
+          "oklch(27.0% 0.039 237.7)",
+          "oklch(38.0% 0.050 237.7)",
+          "oklch(50.0% 0.057 237.7)",
+          "oklch(62.0% 0.055 237.7)",
+          "oklch(74.0% 0.043 237.7)",
+          "oklch(86.0% 0.027 237.7)",
+          "oklch(95.0% 0.013 237.7)"
+        ]
+      },
+      "ground": {
+        "role": "neutral",
+        "displayName": "Ice Birch",
+        "canonical": "oklch(96.5% 0.007 247.9)",
+        "tonalRamp": [
+          "oklch(16.0% 0.003 247.9)",
+          "oklch(27.0% 0.005 247.9)",
+          "oklch(38.0% 0.007 247.9)",
+          "oklch(50.0% 0.008 247.9)",
+          "oklch(62.0% 0.008 247.9)",
+          "oklch(74.0% 0.006 247.9)",
+          "oklch(86.0% 0.004 247.9)",
+          "oklch(95.0% 0.002 247.9)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Porcelain White",
+        "canonical": "oklch(100.0% 0.000 0.0)",
+        "tonalRamp": [
+          "oklch(16.0% 0.000 0.0)",
+          "oklch(27.0% 0.000 0.0)",
+          "oklch(38.0% 0.000 0.0)",
+          "oklch(50.0% 0.000 0.0)",
+          "oklch(62.0% 0.000 0.0)",
+          "oklch(74.0% 0.000 0.0)",
+          "oklch(86.0% 0.000 0.0)",
+          "oklch(95.0% 0.000 0.0)"
+        ]
+      },
+      "surface-subtle": {
+        "role": "neutral",
+        "displayName": "Snow Veil",
+        "canonical": "oklch(98.3% 0.004 236.5)",
+        "tonalRamp": [
+          "oklch(16.0% 0.003 236.5)",
+          "oklch(27.0% 0.005 236.5)",
+          "oklch(38.0% 0.007 236.5)",
+          "oklch(50.0% 0.008 236.5)",
+          "oklch(62.0% 0.008 236.5)",
+          "oklch(74.0% 0.006 236.5)",
+          "oklch(86.0% 0.004 236.5)",
+          "oklch(95.0% 0.002 236.5)"
+        ]
+      },
+      "surface-hover": {
+        "role": "neutral",
+        "displayName": "Frost Wash",
+        "canonical": "oklch(97.1% 0.008 241.7)",
+        "tonalRamp": [
+          "oklch(16.0% 0.003 241.7)",
+          "oklch(27.0% 0.005 241.7)",
+          "oklch(38.0% 0.007 241.7)",
+          "oklch(50.0% 0.008 241.7)",
+          "oklch(62.0% 0.008 241.7)",
+          "oklch(74.0% 0.006 241.7)",
+          "oklch(86.0% 0.004 241.7)",
+          "oklch(95.0% 0.002 241.7)"
+        ]
+      },
+      "surface-selected": {
+        "role": "neutral",
+        "displayName": "Glacier Tint",
+        "canonical": "oklch(95.7% 0.018 237.8)",
+        "tonalRamp": [
+          "oklch(16.0% 0.008 237.8)",
+          "oklch(27.0% 0.013 237.8)",
+          "oklch(38.0% 0.016 237.8)",
+          "oklch(50.0% 0.018 237.8)",
+          "oklch(62.0% 0.018 237.8)",
+          "oklch(74.0% 0.014 237.8)",
+          "oklch(86.0% 0.009 237.8)",
+          "oklch(95.0% 0.004 237.8)"
+        ]
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Birch Hairline",
+        "canonical": "oklch(90.1% 0.018 245.4)",
+        "tonalRamp": [
+          "oklch(16.0% 0.008 245.4)",
+          "oklch(27.0% 0.012 245.4)",
+          "oklch(38.0% 0.016 245.4)",
+          "oklch(50.0% 0.018 245.4)",
+          "oklch(62.0% 0.017 245.4)",
+          "oklch(74.0% 0.014 245.4)",
+          "oklch(86.0% 0.009 245.4)",
+          "oklch(95.0% 0.004 245.4)"
+        ]
+      },
+      "border-strong": {
+        "role": "neutral",
+        "displayName": "Slate Rule",
+        "canonical": "oklch(82.6% 0.029 248.2)",
+        "tonalRamp": [
+          "oklch(16.0% 0.012 248.2)",
+          "oklch(27.0% 0.019 248.2)",
+          "oklch(38.0% 0.025 248.2)",
+          "oklch(50.0% 0.029 248.2)",
+          "oklch(62.0% 0.027 248.2)",
+          "oklch(74.0% 0.022 248.2)",
+          "oklch(86.0% 0.014 248.2)",
+          "oklch(95.0% 0.006 248.2)"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Nordic Slate Ink",
+        "canonical": "oklch(20.8% 0.040 265.8)",
+        "tonalRamp": [
+          "oklch(16.0% 0.017 265.8)",
+          "oklch(27.0% 0.027 265.8)",
+          "oklch(38.0% 0.035 265.8)",
+          "oklch(50.0% 0.040 265.8)",
+          "oklch(62.0% 0.038 265.8)",
+          "oklch(74.0% 0.030 265.8)",
+          "oklch(86.0% 0.019 265.8)",
+          "oklch(95.0% 0.009 265.8)"
+        ]
+      },
+      "ink-body": {
+        "role": "neutral",
+        "displayName": "Reading Slate",
+        "canonical": "oklch(31.7% 0.037 255.0)",
+        "tonalRamp": [
+          "oklch(16.0% 0.016 255.0)",
+          "oklch(27.0% 0.025 255.0)",
+          "oklch(38.0% 0.033 255.0)",
+          "oklch(50.0% 0.037 255.0)",
+          "oklch(62.0% 0.036 255.0)",
+          "oklch(74.0% 0.028 255.0)",
+          "oklch(86.0% 0.018 255.0)",
+          "oklch(95.0% 0.008 255.0)"
+        ]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Muted Slate",
+        "canonical": "oklch(44.6% 0.037 257.3)",
+        "tonalRamp": [
+          "oklch(16.0% 0.016 257.3)",
+          "oklch(27.0% 0.025 257.3)",
+          "oklch(38.0% 0.033 257.3)",
+          "oklch(50.0% 0.037 257.3)",
+          "oklch(62.0% 0.036 257.3)",
+          "oklch(74.0% 0.028 257.3)",
+          "oklch(86.0% 0.018 257.3)",
+          "oklch(95.0% 0.008 257.3)"
+        ]
+      },
+      "fit-solid": {
+        "role": "semantic",
+        "displayName": "Emerald Solid",
+        "canonical": "oklch(52.7% 0.137 150.1)",
+        "tonalRamp": [
+          "oklch(16.0% 0.058 150.1)",
+          "oklch(27.0% 0.093 150.1)",
+          "oklch(38.0% 0.121 150.1)",
+          "oklch(50.0% 0.137 150.1)",
+          "oklch(62.0% 0.132 150.1)",
+          "oklch(74.0% 0.104 150.1)",
+          "oklch(86.0% 0.066 150.1)",
+          "oklch(95.0% 0.030 150.1)"
+        ]
+      },
+      "fit-ink": {
+        "role": "semantic",
+        "displayName": "Emerald Ink",
+        "canonical": "oklch(44.8% 0.108 151.3)",
+        "tonalRamp": [
+          "oklch(16.0% 0.045 151.3)",
+          "oklch(27.0% 0.074 151.3)",
+          "oklch(38.0% 0.095 151.3)",
+          "oklch(50.0% 0.108 151.3)",
+          "oklch(62.0% 0.104 151.3)",
+          "oklch(74.0% 0.082 151.3)",
+          "oklch(86.0% 0.052 151.3)",
+          "oklch(95.0% 0.024 151.3)"
+        ]
+      },
+      "fit-bg": {
+        "role": "semantic",
+        "displayName": "Emerald Wash",
+        "canonical": "oklch(97.9% 0.021 166.1)",
+        "tonalRamp": [
+          "oklch(16.0% 0.009 166.1)",
+          "oklch(27.0% 0.014 166.1)",
+          "oklch(38.0% 0.018 166.1)",
+          "oklch(50.0% 0.021 166.1)",
+          "oklch(62.0% 0.020 166.1)",
+          "oklch(74.0% 0.016 166.1)",
+          "oklch(86.0% 0.010 166.1)",
+          "oklch(95.0% 0.005 166.1)"
+        ]
+      },
+      "fit-border": {
+        "role": "semantic",
+        "displayName": "Emerald Rule",
+        "canonical": "oklch(90.5% 0.089 164.2)",
+        "tonalRamp": [
+          "oklch(16.0% 0.038 164.2)",
+          "oklch(27.0% 0.061 164.2)",
+          "oklch(38.0% 0.079 164.2)",
+          "oklch(50.0% 0.089 164.2)",
+          "oklch(62.0% 0.086 164.2)",
+          "oklch(74.0% 0.068 164.2)",
+          "oklch(86.0% 0.043 164.2)",
+          "oklch(95.0% 0.020 164.2)"
+        ]
+      },
+      "warn-solid": {
+        "role": "semantic",
+        "displayName": "Ochre Solid",
+        "canonical": "oklch(55.5% 0.146 49.0)",
+        "tonalRamp": [
+          "oklch(16.0% 0.061 49.0)",
+          "oklch(27.0% 0.099 49.0)",
+          "oklch(38.0% 0.128 49.0)",
+          "oklch(50.0% 0.146 49.0)",
+          "oklch(62.0% 0.140 49.0)",
+          "oklch(74.0% 0.111 49.0)",
+          "oklch(86.0% 0.070 49.0)",
+          "oklch(95.0% 0.032 49.0)"
+        ]
+      },
+      "warn-ink": {
+        "role": "semantic",
+        "displayName": "Ochre Ink",
+        "canonical": "oklch(47.3% 0.125 46.2)",
+        "tonalRamp": [
+          "oklch(16.0% 0.052 46.2)",
+          "oklch(27.0% 0.085 46.2)",
+          "oklch(38.0% 0.110 46.2)",
+          "oklch(50.0% 0.125 46.2)",
+          "oklch(62.0% 0.120 46.2)",
+          "oklch(74.0% 0.095 46.2)",
+          "oklch(86.0% 0.060 46.2)",
+          "oklch(95.0% 0.027 46.2)"
+        ]
+      },
+      "warn-bg": {
+        "role": "semantic",
+        "displayName": "Ochre Wash",
+        "canonical": "oklch(98.7% 0.021 95.3)",
+        "tonalRamp": [
+          "oklch(16.0% 0.009 95.3)",
+          "oklch(27.0% 0.015 95.3)",
+          "oklch(38.0% 0.019 95.3)",
+          "oklch(50.0% 0.021 95.3)",
+          "oklch(62.0% 0.021 95.3)",
+          "oklch(74.0% 0.016 95.3)",
+          "oklch(86.0% 0.010 95.3)",
+          "oklch(95.0% 0.005 95.3)"
+        ]
+      },
+      "warn-border": {
+        "role": "semantic",
+        "displayName": "Ochre Rule",
+        "canonical": "oklch(92.4% 0.115 95.7)",
+        "tonalRamp": [
+          "oklch(16.0% 0.048 95.7)",
+          "oklch(27.0% 0.078 95.7)",
+          "oklch(38.0% 0.101 95.7)",
+          "oklch(50.0% 0.115 95.7)",
+          "oklch(62.0% 0.111 95.7)",
+          "oklch(74.0% 0.087 95.7)",
+          "oklch(86.0% 0.055 95.7)",
+          "oklch(95.0% 0.025 95.7)"
+        ]
+      },
+      "err-solid": {
+        "role": "semantic",
+        "displayName": "Crimson Solid",
+        "canonical": "oklch(50.5% 0.190 27.5)",
+        "tonalRamp": [
+          "oklch(16.0% 0.080 27.5)",
+          "oklch(27.0% 0.130 27.5)",
+          "oklch(38.0% 0.168 27.5)",
+          "oklch(50.0% 0.190 27.5)",
+          "oklch(62.0% 0.183 27.5)",
+          "oklch(74.0% 0.145 27.5)",
+          "oklch(86.0% 0.091 27.5)",
+          "oklch(95.0% 0.042 27.5)"
+        ]
+      },
+      "err-ink": {
+        "role": "semantic",
+        "displayName": "Crimson Ink",
+        "canonical": "oklch(44.4% 0.161 26.9)",
+        "tonalRamp": [
+          "oklch(16.0% 0.068 26.9)",
+          "oklch(27.0% 0.110 26.9)",
+          "oklch(38.0% 0.142 26.9)",
+          "oklch(50.0% 0.161 26.9)",
+          "oklch(62.0% 0.155 26.9)",
+          "oklch(74.0% 0.123 26.9)",
+          "oklch(86.0% 0.077 26.9)",
+          "oklch(95.0% 0.035 26.9)"
+        ]
+      },
+      "err-bg": {
+        "role": "semantic",
+        "displayName": "Crimson Wash",
+        "canonical": "oklch(97.1% 0.013 17.4)",
+        "tonalRamp": [
+          "oklch(16.0% 0.005 17.4)",
+          "oklch(27.0% 0.009 17.4)",
+          "oklch(38.0% 0.011 17.4)",
+          "oklch(50.0% 0.013 17.4)",
+          "oklch(62.0% 0.012 17.4)",
+          "oklch(74.0% 0.010 17.4)",
+          "oklch(86.0% 0.006 17.4)",
+          "oklch(95.0% 0.003 17.4)"
+        ]
+      },
+      "err-border": {
+        "role": "semantic",
+        "displayName": "Crimson Rule",
+        "canonical": "oklch(88.5% 0.059 18.3)",
+        "tonalRamp": [
+          "oklch(16.0% 0.025 18.3)",
+          "oklch(27.0% 0.040 18.3)",
+          "oklch(38.0% 0.052 18.3)",
+          "oklch(50.0% 0.059 18.3)",
+          "oklch(62.0% 0.057 18.3)",
+          "oklch(74.0% 0.045 18.3)",
+          "oklch(86.0% 0.028 18.3)",
+          "oklch(95.0% 0.013 18.3)"
+        ]
+      },
+      "log-bg": {
+        "role": "semantic",
+        "displayName": "Midnight Fjord",
+        "canonical": "oklch(22.6% 0.031 238.6)",
+        "tonalRamp": [
+          "oklch(16.0% 0.013 238.6)",
+          "oklch(27.0% 0.021 238.6)",
+          "oklch(38.0% 0.028 238.6)",
+          "oklch(50.0% 0.031 238.6)",
+          "oklch(62.0% 0.030 238.6)",
+          "oklch(74.0% 0.024 238.6)",
+          "oklch(86.0% 0.015 238.6)",
+          "oklch(95.0% 0.007 238.6)"
+        ]
+      },
+      "log-ink": {
+        "role": "semantic",
+        "displayName": "Console Frost",
+        "canonical": "oklch(91.7% 0.020 238.7)",
+        "tonalRamp": [
+          "oklch(16.0% 0.009 238.7)",
+          "oklch(27.0% 0.014 238.7)",
+          "oklch(38.0% 0.018 238.7)",
+          "oklch(50.0% 0.020 238.7)",
+          "oklch(62.0% 0.019 238.7)",
+          "oklch(74.0% 0.015 238.7)",
+          "oklch(86.0% 0.010 238.7)",
+          "oklch(95.0% 0.004 238.7)"
+        ]
+      },
+      "log-muted": {
+        "role": "semantic",
+        "displayName": "Console Slate",
+        "canonical": "oklch(74.4% 0.049 233.9)",
+        "tonalRamp": [
+          "oklch(16.0% 0.021 233.9)",
+          "oklch(27.0% 0.034 233.9)",
+          "oklch(38.0% 0.044 233.9)",
+          "oklch(50.0% 0.049 233.9)",
+          "oklch(62.0% 0.047 233.9)",
+          "oklch(74.0% 0.038 233.9)",
+          "oklch(86.0% 0.024 233.9)",
+          "oklch(95.0% 0.011 233.9)"
+        ]
+      },
+      "log-ok": {
+        "role": "semantic",
+        "displayName": "Console Mint",
+        "canonical": "oklch(84.5% 0.130 165.0)",
+        "tonalRamp": [
+          "oklch(16.0% 0.055 165.0)",
+          "oklch(27.0% 0.088 165.0)",
+          "oklch(38.0% 0.114 165.0)",
+          "oklch(50.0% 0.130 165.0)",
+          "oklch(62.0% 0.125 165.0)",
+          "oklch(74.0% 0.099 165.0)",
+          "oklch(86.0% 0.062 165.0)",
+          "oklch(95.0% 0.029 165.0)"
+        ]
+      },
+      "log-warn": {
+        "role": "semantic",
+        "displayName": "Console Amber",
+        "canonical": "oklch(87.9% 0.153 91.6)",
+        "tonalRamp": [
+          "oklch(16.0% 0.064 91.6)",
+          "oklch(27.0% 0.104 91.6)",
+          "oklch(38.0% 0.135 91.6)",
+          "oklch(50.0% 0.153 91.6)",
+          "oklch(62.0% 0.147 91.6)",
+          "oklch(74.0% 0.117 91.6)",
+          "oklch(86.0% 0.074 91.6)",
+          "oklch(95.0% 0.034 91.6)"
+        ]
+      },
+      "log-err": {
+        "role": "semantic",
+        "displayName": "Console Coral",
+        "canonical": "oklch(80.8% 0.103 19.6)",
+        "tonalRamp": [
+          "oklch(16.0% 0.043 19.6)",
+          "oklch(27.0% 0.070 19.6)",
+          "oklch(38.0% 0.091 19.6)",
+          "oklch(50.0% 0.103 19.6)",
+          "oklch(62.0% 0.099 19.6)",
+          "oklch(74.0% 0.079 19.6)",
+          "oklch(86.0% 0.050 19.6)",
+          "oklch(95.0% 0.023 19.6)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Metric Display",
+        "purpose": "Tabular JetBrains Mono figures for KPI strip counters and deadline urgency bucket totals."
+      },
+      "headline": {
+        "displayName": "Page Headline",
+        "purpose": "Primary workspace headings on Overview, Sources & Logs, Analytics, Assistant, and Settings."
+      },
+      "title": {
+        "displayName": "Dossier Title",
+        "purpose": "Selected opportunity title in the contextual dossier inspector and modal headers."
+      },
+      "title-sm": {
+        "displayName": "Panel & Brand Title",
+        "purpose": "Section panel headings and navigation rail brand lockup."
+      },
+      "body": {
+        "displayName": "Body & Reading Prose",
+        "purpose": "Default UI copy, table cell copy, and 65–68ch AI rationale / SOP prose blocks."
+      },
+      "label": {
+        "displayName": "Control & Table Label",
+        "purpose": "Sentence-case table headers, filter labels, chips, status pills, and specification keys."
+      },
+      "mono": {
+        "displayName": "Monospace Data & Logs",
+        "purpose": "Tabular match scores, ISO deadlines, counts, timers, masked API keys, evidence spans, and live console streams."
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow-float",
+        "value": "0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.08)",
+        "purpose": "Exclusive floating elevation for the command palette, modal dialogs, and toast notifications."
+      },
+      {
+        "name": "modal-backdrop",
+        "value": "rgba(15, 23, 42, 0.42)",
+        "purpose": "Backdrop scrim behind native dialog overlays and mobile off-canvas navigation rail."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-standard",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Shared deceleration curve across all UI state transitions and reveals."
+      },
+      {
+        "name": "duration-row",
+        "value": "120ms",
+        "purpose": "Opportunity table row hover background feedback."
+      },
+      {
+        "name": "duration-quick-action",
+        "value": "130ms",
+        "purpose": "Inline hover reveal of row Applied/Done quick actions."
+      },
+      {
+        "name": "duration-control",
+        "value": "150ms",
+        "purpose": "Button, navigation item, filter chip, subtab, input border, and live-pill state transitions."
+      },
+      {
+        "name": "duration-overlay",
+        "value": "180ms",
+        "purpose": "Dockable bottom live log drawer slide-up and toast entrance animations."
+      },
+      {
+        "name": "duration-rail-slide",
+        "value": "200ms",
+        "purpose": "Off-canvas navigation rail drawer transform below 860px."
+      },
+      {
+        "name": "duration-progress",
+        "value": "220ms",
+        "purpose": "Profile readiness meter bar width transition on opportunity selection."
+      },
+      {
+        "name": "anim-live-pulse",
+        "value": "1.5s ease-in-out infinite",
+        "purpose": "Opacity pulse (to 0.35) on active pipeline status dot (1.4s on topbar live pill)."
+      },
+      {
+        "name": "anim-skeleton",
+        "value": "1.4s ease-in-out infinite",
+        "purpose": "Horizontal loading shimmer across table and mart skeleton placeholders."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "0.01ms !important",
+        "purpose": "Global prefers-reduced-motion: reduce clamp collapsing all animations and transitions."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "desktop-compact",
+        "value": "1260px"
+      },
+      {
+        "name": "tablet-stack",
+        "value": "960px"
+      },
+      {
+        "name": "drawer-rail",
+        "value": "860px"
+      },
+      {
+        "name": "narrow",
+        "value": "560px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "High-authority Deep Cerulean CTA for evaluating URLs, running scrapers, and opening official portals.",
+      "html": "<button type=\"button\" class=\"ds-btn-primary\"><svg class=\"ds-ico-sm\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"M12 5v14M5 12h14\"/></svg>Evaluate URL</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 14px; border-radius: var(--radius-md, 8px); font-family: var(--sans, 'Figtree', system-ui, sans-serif); font-size: 13px; font-weight: 600; background: var(--accent, #0369A1); border: 1px solid var(--accent, #0369A1); color: #FFFFFF; cursor: pointer; white-space: nowrap; transition: background 150ms var(--ease, cubic-bezier(0.16, 1, 0.3, 1)), border-color 150ms var(--ease, cubic-bezier(0.16, 1, 0.3, 1)); } .ds-btn-primary:hover { background: var(--accent-hover, #075985); border-color: var(--accent-hover, #075985); } .ds-btn-primary:focus-visible { outline: 2px solid var(--accent-bright, #0284C7); outline-offset: 2px; } .ds-ico-sm { width: 14px; height: 14px; flex: none; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Porcelain hairline button for triage status actions, daily sweeps, exports, and table controls.",
+      "html": "<button type=\"button\" class=\"ds-btn-secondary\">Run Daily Sweep</button>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 14px; border-radius: var(--radius-md, 8px); font-family: var(--sans, 'Figtree', system-ui, sans-serif); font-size: 13px; font-weight: 600; background: var(--surface, #FFFFFF); border: 1px solid var(--border-strong, #B8C8D8); color: var(--ink, #0F172A); cursor: pointer; white-space: nowrap; transition: background 150ms var(--ease, cubic-bezier(0.16, 1, 0.3, 1)), border-color 150ms var(--ease, cubic-bezier(0.16, 1, 0.3, 1)), color 150ms var(--ease, cubic-bezier(0.16, 1, 0.3, 1)); } .ds-btn-secondary:hover { background: var(--surface-hover, #F1F6FA); border-color: var(--accent, #0369A1); color: var(--accent-hover, #075985); } .ds-btn-secondary:focus-visible { outline: 2px solid var(--accent-bright, #0284C7); outline-offset: 2px; }"
+    },
+    {
+      "name": "Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Calibrated Crimson Wash action button for stopping running scraper or evaluator processes.",
+      "html": "<button type=\"button\" class=\"ds-btn-danger\">Stop Task</button>",
+      "css": ".ds-btn-danger { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 14px; border-radius: var(--radius-md, 8px); font-family: var(--sans, 'Figtree', system-ui, sans-serif); font-size: 13px; font-weight: 600; background: var(--err-bg, #FEF2F2); border: 1px solid var(--err-border, #FECACA); color: var(--err-ink, #991B1B); cursor: pointer; white-space: nowrap; transition: background 150ms var(--ease, cubic-bezier(0.16, 1, 0.3, 1)), border-color 150ms var(--ease, cubic-bezier(0.16, 1, 0.3, 1)); } .ds-btn-danger:hover { background: #FEE2E2; border-color: var(--err-solid, #B91C1C); } .ds-btn-danger:focus-visible { outline: 2px solid var(--accent-bright, #0284C7); outline-offset: 2px; }"
+    },
+    {
+      "name": "Filter Chip Toggle",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Pill quick-filter buttons in the reactive Opportunities filter bar with pressed cerulean state.",
+      "html": "<div class=\"ds-chip-row\"><button type=\"button\" class=\"ds-chip\" aria-pressed=\"true\">Strong Fit</button><button type=\"button\" class=\"ds-chip\" aria-pressed=\"false\">Fully Funded</button><button type=\"button\" class=\"ds-chip\" aria-pressed=\"false\">Hide Expired</button></div>",
+      "css": ".ds-chip-row { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; } .ds-chip { appearance: none; border: 1px solid var(--border-strong, #B8C8D8); background: var(--surface-subtle, #F7FAFC); color: var(--ink-body, #253345); padding: 4px 10px; border-radius: 99px; font-family: var(--sans, 'Figtree', system-ui, sans-serif); font-size: 12px; font-weight: 600; cursor: pointer; transition: background 150ms var(--ease, cubic-bezier(0.16, 1, 0.3, 1)), color 150ms var(--ease, cubic-bezier(0.16, 1, 0.3, 1)), border-color 150ms var(--ease, cubic-bezier(0.16, 1, 0.3, 1)); } .ds-chip:hover { border-color: var(--accent, #0369A1); color: var(--accent-hover, #075985); } .ds-chip[aria-pressed=\"true\"] { background: var(--accent, #0369A1); border-color: var(--accent, #0369A1); color: #FFFFFF; } .ds-chip:focus-visible { outline: 2px solid var(--accent-bright, #0284C7); outline-offset: 2px; }"
+    },
+    {
+      "name": "Command Search Trigger",
+      "kind": "input",
+      "refersTo": "command-trigger",
+      "description": "Topbar command palette trigger showing an inline search SVG and tabular monospace Ctrl K keycap.",
+      "html": "<button type=\"button\" class=\"ds-cmd-trigger\"><svg class=\"ds-cmd-ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"m20 20-3.5-3.5\"/></svg><span class=\"ds-cmd-ph\">Jump to view, search opportunities, or run a command…</span><kbd class=\"ds-kbd\">Ctrl K</kbd></button>",
+      "css": ".ds-cmd-trigger { width: 100%; max-width: 440px; display: flex; align-items: center; gap: 10px; background: var(--ground, #F0F4F8); border: 1px solid var(--border-strong, #B8C8D8); border-radius: var(--radius-md, 8px); padding: 7px 12px; color: var(--ink-muted, #475569); font-family: var(--sans, 'Figtree', system-ui, sans-serif); cursor: pointer; text-align: left; transition: border-color 150ms var(--ease, cubic-bezier(0.16, 1, 0.3, 1)), background 150ms var(--ease, cubic-bezier(0.16, 1, 0.3, 1)); } .ds-cmd-trigger:hover { border-color: var(--accent, #0369A1); background: var(--surface, #FFFFFF); color: var(--ink, #0F172A); } .ds-cmd-trigger:focus-visible { outline: 2px solid var(--accent-bright, #0284C7); outline-offset: 2px; } .ds-cmd-ico { width: 17px; height: 17px; flex: none; } .ds-cmd-ph { flex: 1; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ds-kbd { font-family: var(--mono, 'JetBrains Mono', monospace); font-size: 11.5px; line-height: 1.2; padding: 2px 6px; border-radius: 4px; background: var(--surface, #FFFFFF); border: 1px solid var(--border-strong, #B8C8D8); color: var(--ink-body, #253345); }"
+    },
+    {
+      "name": "Fjord Navigation Rail Item",
+      "kind": "nav",
+      "refersTo": "nav-item",
+      "description": "Dark fjord-slate workspace switcher items with inline stroke icons and tabular pill counters.",
+      "html": "<nav class=\"ds-rail-sample\"><button type=\"button\" class=\"ds-nav-btn ds-active\"><span class=\"ds-nav-lbl\"><svg class=\"ds-nav-ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><path d=\"M3 10h18\"/><path d=\"M9 10v10\"/></svg>Opportunities</span><span class=\"ds-nav-cnt\">142</span></button><button type=\"button\" class=\"ds-nav-btn\"><span class=\"ds-nav-lbl\"><svg class=\"ds-nav-ico\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/></svg>Overview</span><span class=\"ds-nav-cnt\">9</span></button></nav>",
+      "css": ".ds-rail-sample { width: 220px; background: var(--rail-bg, #102A3A); padding: 10px; border-radius: var(--radius-lg, 10px); display: flex; flex-direction: column; gap: 3px; font-family: var(--sans, 'Figtree', system-ui, sans-serif); } .ds-nav-btn { appearance: none; border: 1px solid transparent; background: transparent; color: var(--rail-muted, #B2D0E0); display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 9px 11px; border-radius: var(--radius-md, 8px); font-size: 13.5px; font-weight: 500; cursor: pointer; text-align: left; transition: background 150ms var(--ease, cubic-bezier(0.16, 1, 0.3, 1)), color 150ms var(--ease, cubic-bezier(0.16, 1, 0.3, 1)); } .ds-nav-btn:hover { background: var(--rail-hover, #193E54); color: #FFFFFF; } .ds-nav-btn.ds-active { background: var(--accent, #0369A1); color: #FFFFFF; font-weight: 600; } .ds-nav-btn:focus-visible { outline: 2px solid var(--accent-bright, #0284C7); outline-offset: 2px; } .ds-nav-lbl { display: flex; align-items: center; gap: 10px; } .ds-nav-ico { width: 17px; height: 17px; flex: none; } .ds-nav-cnt { font-family: var(--mono, 'JetBrains Mono', monospace); font-size: 12px; font-variant-numeric: tabular-nums; padding: 1px 7px; border-radius: 99px; background: rgba(255, 255, 255, 0.14); color: #FFFFFF; } .ds-nav-btn.ds-active .ds-nav-cnt { background: rgba(11, 32, 45, 0.34); }"
+    },
+    {
+      "name": "KPI Summary Strip",
+      "kind": "card",
+      "refersTo": "kpi-strip",
+      "description": "Single hairline-divided four-column operational summary band with interactive filter shortcuts.",
+      "html": "<div class=\"ds-kpi-strip\"><button type=\"button\" class=\"ds-kpi-cell ds-is-active\"><span class=\"ds-kpi-lbl\">Active Tracked</span><span class=\"ds-kpi-val\">142</span></button><button type=\"button\" class=\"ds-kpi-cell\"><span class=\"ds-kpi-lbl\">Strong Fits (75+)</span><span class=\"ds-kpi-val ds-fit\">38</span></button><button type=\"button\" class=\"ds-kpi-cell\"><span class=\"ds-kpi-lbl\">Closing in 30d</span><span class=\"ds-kpi-val ds-warn\">9</span></button><button type=\"button\" class=\"ds-kpi-cell\"><span class=\"ds-kpi-lbl\">Queue Backlog</span><span class=\"ds-kpi-val\">4</span></button></div>",
+      "css": ".ds-kpi-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--surface, #FFFFFF); border: 1px solid var(--border, #D5E0EA); border-radius: var(--radius-lg, 10px); overflow: hidden; font-family: var(--sans, 'Figtree', system-ui, sans-serif); } .ds-kpi-cell { appearance: none; border: 0; border-right: 1px solid var(--border, #D5E0EA); background: transparent; padding: 12px 16px; text-align: left; display: flex; flex-direction: column; gap: 4px; cursor: pointer; transition: background 150ms var(--ease, cubic-bezier(0.16, 1, 0.3, 1)); } .ds-kpi-cell:last-child { border-right: 0; } .ds-kpi-cell:hover { background: var(--surface-hover, #F1F6FA); } .ds-kpi-cell.ds-is-active { background: var(--surface-selected, #E6F3FC); } .ds-kpi-cell:focus-visible { outline: 2px solid var(--accent-bright, #0284C7); outline-offset: -2px; } .ds-kpi-lbl { font-size: 12px; font-weight: 500; color: var(--ink-muted, #475569); } .ds-kpi-val { font-family: var(--mono, 'JetBrains Mono', monospace); font-size: 24px; font-weight: 600; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--ink, #0F172A); } .ds-kpi-val.ds-fit { color: var(--fit-solid, #15803D); } .ds-kpi-val.ds-warn { color: var(--warn-solid, #B45309); }"
+    },
+    {
+      "name": "Ranked Magnitude Score & Due Badges",
+      "kind": "custom",
+      "refersTo": "badge-fit",
+      "description": "Signature four-dot match magnitude glyph paired with semantic deadline urgency badges.",
+      "html": "<div class=\"ds-glyph-row\"><span class=\"ds-mag ds-fit\"><span class=\"ds-dots\"><i class=\"ds-on\"></i><i class=\"ds-on\"></i><i class=\"ds-on\"></i><i class=\"ds-on\"></i></span>92</span><span class=\"ds-mag ds-maybe\"><span class=\"ds-dots\"><i class=\"ds-on\"></i><i class=\"ds-on\"></i><i></i><i></i></span>64</span><span class=\"ds-due ds-hot\">5d · 01-04</span><span class=\"ds-due ds-soon\">18d · 01-17</span><span class=\"ds-due ds-calm\">2027-03-15</span></div>",
+      "css": ".ds-glyph-row { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; } .ds-mag { display: inline-flex; align-items: center; gap: 8px; font-family: var(--mono, 'JetBrains Mono', monospace); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; } .ds-dots { display: inline-flex; gap: 3px; } .ds-dots i { display: block; width: 6px; height: 6px; border-radius: 50%; background: #CBD5E1; } .ds-mag.ds-fit { color: var(--fit-ink, #166534); } .ds-mag.ds-fit .ds-dots i.ds-on { background: var(--fit-solid, #15803D); } .ds-mag.ds-maybe { color: var(--warn-ink, #92400E); } .ds-mag.ds-maybe .ds-dots i.ds-on { background: var(--warn-solid, #B45309); } .ds-due { display: inline-flex; align-items: center; font-family: var(--mono, 'JetBrains Mono', monospace); font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: var(--radius-sm, 6px); white-space: nowrap; } .ds-due.ds-hot { background: var(--err-bg, #FEF2F2); color: var(--err-ink, #991B1B); border: 1px solid var(--err-border, #FECACA); } .ds-due.ds-soon { background: var(--warn-bg, #FFFBEB); color: var(--warn-ink, #92400E); border: 1px solid var(--warn-border, #FDE68A); } .ds-due.ds-calm { background: var(--ground, #F0F4F8); color: var(--ink-body, #253345); border: 1px solid var(--border, #D5E0EA); }"
+    },
+    {
+      "name": "Live Log Console Stream",
+      "kind": "custom",
+      "refersTo": "log-console",
+      "description": "Midnight Fjord monospace terminal rendering timestamped scraper and evaluator progress.",
+      "html": "<div class=\"ds-log-stream\" role=\"log\"><div class=\"ds-log-line\"><span class=\"ds-lt\">09:14:02</span><span class=\"ds-lk\">inspirehep</span><span class=\"ds-lv-ok\">Persisted 12 new fellowships to SQLite WAL</span></div><div class=\"ds-log-line\"><span class=\"ds-lt\">09:14:09</span><span class=\"ds-lk\">backlog</span><span class=\"ds-lv-warn\">Key rate-limited (429); rotating to next Groq pool key</span></div><div class=\"ds-log-line\"><span class=\"ds-lt\">09:14:14</span><span class=\"ds-lk\">euraxess</span><span class=\"ds-lv-err\">HTTP 503 upstream timeout; queued for retry</span></div></div>",
+      "css": ".ds-log-stream { background: var(--log-bg, #0D1E29); color: var(--log-ink, #D8E6F0); border-radius: var(--radius-md, 8px); padding: 12px 14px; font-family: var(--mono, 'JetBrains Mono', monospace); font-size: 12px; line-height: 1.65; } .ds-log-line { white-space: pre-wrap; word-break: break-word; } .ds-lt { color: var(--log-muted, #8EB2C7); margin-right: 8px; } .ds-lk { color: var(--accent-border, #7DD3FC); display: inline-block; min-width: 10ch; margin-right: 8px; } .ds-lv-ok { color: var(--log-ok, #6EE7B7); } .ds-lv-warn { color: var(--log-warn, #FCD34D); } .ds-lv-err { color: var(--log-err, #FCA5A5); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Nordic Reading Room",
+    "overview": "Scholarships Hunter is a daylight three-zone research workstation built for high-density graduate funding triage, pipeline supervision, local DuckDB/vector analytics, and rubric-verified SOP auditing. A committed deep fjord-slate navigation rail (#102A3A) anchors the left edge while crisp porcelain working surfaces (#FFFFFF) sit over a cool ice-birch structural ground (#F0F4F8), keeping hundreds of deadlines, match scores, and long-form rationales calm and legible during daily triage and deep preparation sessions.\n\nThe system deliberately refuses both generic dark-mode neon/indigo SaaS dashboards and dark amber-serif editorial tables. Instead, it treats the application like an archival instrument: single-pixel birch rules separate data without nested cards, Nordic cerulean (#0369A1 fill, #0284C7 focus ring) carries interactive authority without competing against semantic match indicators, and self-hosted Figtree pairs strictly with tabular JetBrains Mono for scores, dates, counts, and streaming logs. Where the build refined the initial direction contract, it tightened contrast—lifting rail inks to #F1F6FA and #B2D0E0 and separating Deep Cerulean (#0369A1) for filled controls from brighter Cerulean Focus (#0284C7) for keyboard outlines.",
+    "keyCharacteristics": [
+      "Daylight porcelain surfaces (#FFFFFF) over cool ice-birch ground (#F0F4F8), anchored by a dark fjord-slate navigation rail (#102A3A) and midnight-fjord log consoles (#0D1E29).",
+      "Single brand accent in Nordic cerulean (#0369A1 primary fill, #075985 hover/tinted ink, #0284C7 focus outline) leaving emerald, ochre, and crimson exclusively for factual status and match tiers.",
+      "Local zero-CDN WOFF2 typography pairing geometric sans (Figtree, 400–700) with tabular monospace (JetBrains Mono, 400–600) under strict CSP (script-src 'self').",
+      "Keyboard-first triage grammar (Ctrl+K, /, J/K, A, D, O, R, L, ?) with ranked four-dot magnitude glyphs and a dockable bottom live log drawer reachable from every view.",
+      "Flat hairline elevation across resting workspaces, reserving soft shadows strictly for floating command palettes, modal dialogs, and toasts."
+    ],
+    "rules": [
+      {
+        "name": "The One Accent Voice Rule",
+        "body": "Deep Cerulean (#0369A1) is the sole interactive brand color across all six workspaces; emerald, ochre, and crimson are strictly reserved for factual match tiers, deadline urgency, API/task health, and destructive stop controls—never decorative chrome.",
+        "section": "colors"
+      },
+      {
+        "name": "The Calibrated Semantic Four-Step Rule",
+        "body": "Every light-surface semantic indicator pairs an ink, wash background, 1px border rule, and solid chart/dot token from the same hue family (fit-*, warn-*, err-*) so badges stay legible without heavy saturated blocks.",
+        "section": "colors"
+      },
+      {
+        "name": "The Daylight Canvas, Fjord Anchor Rule",
+        "body": "Working research surfaces remain daylight porcelain (#FFFFFF) over ice-birch ground (#F0F4F8); dark fjord surfaces are restricted strictly to the global navigation rail (#102A3A), live terminal log streams (#0D1E29), and transient confirmation toasts (#102A3A).",
+        "section": "colors"
+      },
+      {
+        "name": "The Strict Tabular Mono Rule",
+        "body": "Every score, deadline date, countdown, row count, elapsed timer, masked key, character span, and console line uses JetBrains Mono with font-variant-numeric: tabular-nums so columns align vertically and live polling updates never jitter horizontally.",
+        "section": "typography"
+      },
+      {
+        "name": "The Zero-Eyebrow Hierarchy Rule",
+        "body": "Establish hierarchy through weight, size, and spatial separation in natural sentence case (12px–22px); never stack all-caps micro-kickers or tracked eyebrow labels above headings.",
+        "section": "typography"
+      },
+      {
+        "name": "The Zero Nested Cards Rule",
+        "body": "Never place bordered cards inside bordered cards; inside any panel or inspector, partition secondary sections using 1px horizontal rules (#D5E0EA), subtle recessed strips (#F7FAFC spec grids), or divided bands (the single 4-cell KPI strip).",
+        "section": "layout"
+      },
+      {
+        "name": "The Three-Zone Viewport Lock Rule",
+        "body": "On desktop viewports (> 960px), keep the left rail, top command bar, table header, inspector action footer, and dockable log drawer anchored while only the table body, inspector narrative, and log stream scroll independently.",
+        "section": "layout"
+      },
+      {
+        "name": "The Hairline-First, Float-Only Shadow Rule",
+        "body": "Resting workspace containers use 1px borders and surface stepping (#F0F4F8 -> #FFFFFF) instead of shadows; drop shadows appear strictly on floating overlays (--shadow-float).",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep working surfaces on Porcelain White (#FFFFFF) over Ice Birch ground (#F0F4F8) with 1px birch hairlines (#D5E0EA), reserving dark fjord tones strictly for the navigation rail (#102A3A), log consoles (#0D1E29), and confirmation toasts.",
+      "Do format every score, deadline, count, timer, masked API key, and log line in JetBrains Mono with tabular-nums so live updates never shift layout.",
+      "Do preserve keyboard-first triage ergonomics (Ctrl+K, /, J/K, A, D, O, R, L, ?) and visible 2px #0284C7 :focus-visible outlines on every interactive element.",
+      "Do pair semantic badges using their full calibrated four-step token set (ink, bg, border, solid) and keep primary buttons on Deep Cerulean (#0369A1).",
+      "Do load all fonts strictly from local src/desktop/ui/fonts/*.woff2 assets and render all icons as inline currentColor stroke SVGs to preserve loopback CSP compliance."
+    ],
+    "donts": [
+      "Don't nest bordered cards inside panels or the dossier inspector; use 1px dividers or subtle recessed strips instead.",
+      "Don't add all-caps micro-eyebrow labels above headings or convert general status pills to uppercase.",
+      "Don't apply drop shadows (--shadow-float) to resting workspace panels, KPI strips, buttons, or table containers.",
+      "Don't introduce secondary brand accents (indigo, violet, or amber chrome) that compete with Deep Cerulean (#0369A1) or dilute semantic fit/deadline colors.",
+      "Don't add external CDN font/icon imports, hardcoded discipline assumptions, or unmasked secrets/personal dossier details into UI chrome."
+    ]
+  }
+}

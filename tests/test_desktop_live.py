@@ -403,3 +403,84 @@ def test_reevaluate_replaces_existing_row(tmp_path):
     _export(path, 90, "new", replace=["https://x.example/msc"])
     df = pd.read_excel(path)
     assert len(df) == 1 and df.loc[0, "AI Rationale"] == "new" and df.loc[0, "Match Score"] == 90
+
+
+def test_bridge_profiles_rubrics_checklist_review_and_ics(tmp_path, monkeypatch):
+    from src.analytics import build_marts
+    from src.ai import embed
+
+    tracker_path, db_path = _patch_isolated_data(monkeypatch, tmp_path)
+    lake_dir = tmp_path / "lake"
+    reports_dir = tmp_path / "data" / "reports"
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(build_marts, "resolve_lake_dir", lambda d=None: lake_dir)
+    monkeypatch.setattr(tracker, "REPO_ROOT", tmp_path)
+
+    future_date = (dt.date.today() + dt.timedelta(days=20)).isoformat()
+    _export(
+        tracker_path,
+        92,
+        "Fully funded MSc Theoretical Physics fellowship with zero application fee.",
+        link="https://x.example/physics-msc",
+        deadline=future_date,
+        title="MSc Theoretical Physics Fellowship",
+    )
+
+    api = Api()
+
+    # Profiles and rubrics
+    pr = api.get_profiles()
+    assert "error" not in pr
+    assert any(p["id"] == "physics_msc_template" for p in pr["profiles"])
+    assert any(r["key"] == "sop_review" for r in pr["rubrics"])
+
+    # Analytics & embeddings before build report ready=False cleanly
+    assert api.get_analytics()["ready"] is False
+    assert api.get_near_duplicates()["ready"] is False
+    assert api.semantic_search("theoretical physics")["ready"] is False
+
+    # Build lake + embeddings and query through bridge
+    counts = build_marts.export_parquet_lake(db_path=str(db_path), lake_dir=lake_dir)
+    assert counts["opportunities"] == 1
+    an = api.get_analytics()
+    assert an["ready"] is True
+    assert len(an["funnel"]) == 1
+
+    embed.build_embedding_index(db_path=str(db_path), lake_dir=lake_dir)
+    sr = api.semantic_search("theoretical physics", top_k=5)
+    assert sr["ready"] is True
+    assert len(sr["results"]) >= 1
+    assert sr["results"][0]["title"] == "MSc Theoretical Physics Fellowship"
+
+    nd = api.get_near_duplicates(threshold=0.80, max_pairs=10)
+    assert nd["ready"] is True
+    assert isinstance(nd["pairs"], list)
+
+    # Checklist & SOP review with input validation
+    rows = api.list_opportunities({})["rows"]
+    ckey = rows[0]["canonical_key"]
+    chk = api.get_checklist(ckey, "physics_msc_template")
+    assert "error" not in chk
+    assert chk["profile_id"] == "physics_msc_template"
+    assert isinstance(chk["readiness_score"], int)
+
+    assert "error" in api.get_checklist(ckey, "../evil")
+    assert "error" in api.review_document_text("", ckey, "sop_review")
+    assert "error" in api.review_document_text("Draft SOP text", ckey, "../evil")
+
+    rev = api.review_document_text(
+        "I am driven by research interest in theoretical physics and completed a thesis with Python simulation.",
+        ckey,
+        "sop_review",
+    )
+    assert "error" not in rev
+    assert rev["rubric_id"] == "sop_review"
+    assert isinstance(rev["overall_score"], float)
+
+    # ICS export + filename traversal guard
+    assert "error" in api.export_deadlines_ics(10, [7, 1], "../escape.ics")
+    ics = api.export_deadlines_ics(10, [14, 7, 1], "test_deadlines.ics")
+    assert ics["ok"] is True
+    assert ics["events_written"] == 1
+    assert "BEGIN:VCALENDAR" in ics["ics_text"]
+    assert (reports_dir / "test_deadlines.ics").exists()

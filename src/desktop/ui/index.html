@@ -1,210 +1,842 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Scholarships Hunter</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scholarships Hunter</title>
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<nav>
-  <div class="brand"><div class="mark">Scholarships<br><em>Hunter</em></div><small>Physics · MSc / PhD</small></div>
-  <button class="active" data-v="dash"><span>01</span>Overview</button>
-  <button data-v="opps"><span>02</span>Opportunities</button>
-  <button data-v="runs"><span>03</span>Sources</button>
-  <button data-v="tools"><span>04</span>Tools</button>
-  <button data-v="settings"><span>05</span>Settings</button>
-  <div class="spacer"></div>
-  <div class="status"><b><span class="pulse idle" id="pulse"></span><span id="st-name">Idle</span></b><span id="st-meta">nothing running</span></div>
-</nav>
+  <div class="shell" id="app-shell">
+    <div class="rail-backdrop" id="rail-backdrop" hidden></div>
 
-<main>
-<section class="view active" id="dash">
-  <header class="page">
-    <div><div class="kicker" id="dash-kicker">&nbsp;</div><h1 id="dash-title">&nbsp;</h1></div>
-    <div class="meta" id="dash-meta"></div>
-  </header>
-  <p class="errline" id="err-dash" hidden></p>
-  <div class="figures">
-    <div><div class="n" id="fig-total">—</div><div class="l">opportunities on file</div></div>
-    <div><div class="n fit" id="fig-fit">—</div><div class="l">strong fits</div></div>
-    <div><div class="n maybe" id="fig-maybe">—</div><div class="l">worth a second look</div></div>
-    <div><div class="n" id="fig-backlog">—</div><div class="l">waiting for evaluation</div></div>
-  </div>
-  <div class="cols">
-    <div>
-      <h2>Closing within 30 days</h2>
-      <table><thead><tr><th>Opportunity</th><th>Closes</th><th>Fit</th></tr></thead>
-        <tbody id="closing-body"><tr><td colspan="3" class="empty">Loading…</td></tr></tbody>
-      </table>
-    </div>
-    <div>
-      <h2>New this week, by source</h2>
-      <table class="yield"><tbody id="yield-body"><tr><td class="empty">Loading…</td></tr></tbody></table>
-    </div>
-  </div>
-</section>
-
-<section class="view" id="opps">
-  <header class="page">
-    <div><div class="kicker">scholarships_tracker.xlsx · live tracker</div><h1>Opportunities</h1></div>
-    <div class="meta" id="opps-meta"></div>
-  </header>
-  <p class="errline" id="err-opps" hidden></p>
-  <div class="filters">
-    <input id="f-q" placeholder="Search title, institution, field" aria-label="Search">
-    <select id="f-tier" aria-label="Fit">
-      <option value="">Every fit</option>
-      <option value="fit">Strong fit</option>
-      <option value="maybe">Second look</option>
-      <option value="no">Not a fit</option>
-    </select>
-    <select id="f-funding" aria-label="Funding">
-      <option value="">Any funding</option>
-      <option value="full">Fully funded</option>
-      <option value="partial">Partial</option>
-    </select>
-    <select id="f-level" aria-label="Level">
-      <option value="">Any level</option>
-      <option value="masters">MSc</option>
-      <option value="phd">PhD</option>
-      <option value="internship">Fellowship / internship</option>
-      <option value="school">School / diploma</option>
-    </select>
-    <select id="f-status" aria-label="Status">
-      <option value="">All statuses</option>
-      <option value="active">Active</option>
-      <option value="applied">Applied</option>
-      <option value="done">Done</option>
-    </select>
-    <select id="f-stale" aria-label="Freshness">
-      <option value="">All deadlines</option>
-      <option value="1">Hide expired</option>
-    </select>
-    <select id="f-sort" aria-label="Sort">
-      <option value="deadline">Closing soonest</option>
-      <option value="score">Highest fit</option>
-      <option value="newest">Newest</option>
-    </select>
-  </div>
-  <div class="split">
-    <table class="list">
-      <thead><tr><th>Fit</th><th>Opportunity</th><th>Where</th><th>Closes</th></tr></thead>
-      <tbody id="opps-body"><tr><td colspan="4" class="empty">Loading…</td></tr></tbody>
-    </table>
-    <aside class="detail" id="detail">
-      <p class="empty" id="detail-empty">Select an opportunity to see its details.</p>
-      <div id="detail-body" hidden>
-        <span class="score" id="d-score"></span>
-        <h3 id="d-title"></h3>
-        <div class="dim" id="d-inst"></div>
-        <dl>
-          <dt>Level</dt><dd id="d-level"></dd>
-          <dt>Status</dt><dd id="d-status"></dd>
-          <dt>Funding</dt><dd id="d-funding"></dd>
-          <dt>Closes</dt><dd id="d-closes"></dd>
-          <dt>Fields</dt><dd id="d-fields"></dd>
-          <dt>Source</dt><dd id="d-source"></dd>
-        </dl>
-        <h2>Why it fits</h2>
-        <p class="quote" id="d-why"></p>
-        <h2>To prepare</h2>
-        <ol id="d-prep"></ol>
-        <div class="actions">
-          <button class="btn" id="d-open">Open application</button>
-          <button class="btn line" id="d-reeval">Re-evaluate</button>
-          <button class="btn line" id="d-applied">Mark Applied</button>
-          <button class="btn line" id="d-done">Mark Done</button>
+    <aside class="rail" id="rail" aria-label="Primary navigation">
+      <div class="rail-brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3 2 8l10 5 10-5-10-5Z"/>
+            <path d="M6 10.5V16c0 1.7 2.7 3 6 3s6-1.3 6-3v-5.5"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">Scholarships Hunter</span>
+          <span class="brand-sub">Local Research Workbench</span>
         </div>
       </div>
+
+      <div class="rail-profile">
+        <label class="rail-field-label" for="profile-select">Active Profile</label>
+        <select id="profile-select" class="rail-select" aria-label="Active applicant profile">
+          <option value="physics_msc_template">Loading profiles…</option>
+        </select>
+        <p class="rail-profile-meta" id="profile-meta">Multi-discipline graduate triage</p>
+      </div>
+
+      <nav class="rail-nav" aria-label="Workspaces">
+        <button type="button" class="nav-btn active" data-view="opps" aria-current="page">
+          <span class="nav-label">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/><path d="M9 10v10"/></svg>
+            Opportunities
+          </span>
+          <span class="nav-count" id="nav-count-opps">0</span>
+        </button>
+
+        <button type="button" class="nav-btn" data-view="overview">
+          <span class="nav-label">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            Overview
+          </span>
+          <span class="nav-count" id="nav-count-closing">0</span>
+        </button>
+
+        <button type="button" class="nav-btn" data-view="sources">
+          <span class="nav-label">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17l6-6-6-6"/><path d="M12 19h8"/></svg>
+            Sources &amp; Logs
+          </span>
+          <span class="nav-count" id="nav-count-sources">0</span>
+        </button>
+
+        <button type="button" class="nav-btn" data-view="analytics">
+          <span class="nav-label">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15v2"/><path d="M12 11v6"/><path d="M17 7v10"/></svg>
+            Analytics &amp; Search
+          </span>
+        </button>
+
+        <button type="button" class="nav-btn" data-view="assistant">
+          <span class="nav-label">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+            SOP &amp; Checklists
+          </span>
+        </button>
+
+        <button type="button" class="nav-btn" data-view="settings">
+          <span class="nav-label">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+            Tools &amp; Settings
+          </span>
+        </button>
+      </nav>
+
+      <div class="rail-foot">
+        <button type="button" class="pipeline-trigger" id="rail-pipeline-btn" aria-expanded="false" aria-controls="log-drawer">
+          <div class="pipeline-head">
+            <span class="status-dot idle" id="rail-dot" aria-hidden="true"></span>
+            <span class="pipeline-name" id="rail-st-name">Pipeline Idle</span>
+            <span class="pipeline-toggle-hint">Logs</span>
+          </div>
+          <p class="pipeline-meta" id="rail-st-meta">SQLite WAL · Press L</p>
+        </button>
+      </div>
     </aside>
-  </div>
-</section>
 
-<section class="view" id="runs">
-  <header class="page">
-    <div><div class="kicker" id="runs-kicker">&nbsp;</div><h1>Sources</h1></div>
-    <div class="topactions">
-      <button class="btn line" id="btn-deep">Deep evaluator</button>
-      <button class="btn line" id="btn-backlog">Process backlog</button>
-      <button class="btn" id="btn-all">Run everything</button>
-    </div>
-  </header>
-  <p class="errline" id="err-runs" hidden></p>
-  <table class="ledger">
-    <thead><tr><th>Source</th><th>Method</th><th>Last run</th><th>New</th><th>State</th><th></th></tr></thead>
-    <tbody id="ledger-body"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
-  </table>
-  <div class="log" id="log"><div class="empty" id="log-empty">No output yet. Run a source to see its log here.</div></div>
-</section>
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn menu-btn" id="btn-menu" aria-label="Toggle navigation" aria-expanded="false">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+          </button>
+          <button type="button" class="cmd-trigger" id="btn-cmd-open" aria-label="Open command and quick search palette">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="cmd-placeholder">Jump to view, search opportunities, or run a command…</span>
+            <kbd class="kbd">Ctrl K</kbd>
+          </button>
+        </div>
 
-<section class="view" id="tools">
-  <header class="page"><div><div class="kicker">Utilities</div><h1>Tools</h1></div></header>
-  <p class="errline" id="err-tools" hidden></p>
-  <div class="tools">
-    <div class="tool">
-      <h3>Evaluate a link</h3>
-      <p>Paste any scholarship page and get a fit score in a few seconds.</p>
-      <div class="row"><input id="tool-url" placeholder="https://" aria-label="Scholarship link"><button class="btn" id="tool-eval">Evaluate</button></div>
-    </div>
-    <div class="tool">
-      <h3>Harvest a seed / roundup page</h3>
-      <p>Spider all scholarship links on a roundup or portal page (e.g. BrightScholarship, OpportunityGenie, TinyURL).</p>
-      <div class="row"><input id="tool-seed-url" placeholder="https://" aria-label="Seed or roundup link"><button class="btn" id="tool-seed-btn">Harvest</button></div>
-    </div>
-    <div class="tool">
-      <h3>Sign-in browser</h3>
-      <p>Opens the shared browser profile so you can log in to ProFellow, WeMakeScholars, and MastersPortal.</p>
-      <button class="btn line" id="tool-login">Open browser</button>
-    </div>
-    <div class="tool">
-      <h3>Purge stale, done &amp; low-fit rows</h3>
-      <p>Removes expired deadlines, archives Done/Applied rows, drops low-fit rows, and deduplicates the tracker.</p>
-      <div class="row">
-        <button class="btn line" id="tool-clean">Clean now</button>
-        <span class="empty" id="tool-clean-result"></span>
+        <div class="topbar-right">
+          <button type="button" class="live-pill" id="top-live-pill" aria-label="Live status summary">
+            <span class="live-pill-dot" id="top-live-dot" aria-hidden="true"></span>
+            <span id="top-live-text">Loading tracker…</span>
+          </button>
+          <button type="button" class="btn btn-secondary" id="top-btn-sweep">Run Daily Sweep</button>
+          <button type="button" class="btn btn-primary" id="top-btn-eval">
+            <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            Evaluate URL
+          </button>
+        </div>
+      </header>
+
+      <div class="stage" id="stage">
+        <!-- VIEW 1: OPPORTUNITIES (Default First Viewport) -->
+        <section class="view active" id="view-opps" aria-label="Opportunities workspace">
+          <div class="opps-layout" id="opps-layout">
+            <div class="opps-main">
+              <div class="view-alert" id="err-opps" role="alert" hidden></div>
+
+              <div class="kpi-strip" role="region" aria-label="Tracker summary">
+                <button type="button" class="kpi-cell" data-kpi="all">
+                  <span class="kpi-label">Active Tracked</span>
+                  <span class="kpi-val" id="fig-total">0</span>
+                </button>
+                <button type="button" class="kpi-cell" data-kpi="fit">
+                  <span class="kpi-label">Strong Fits (75+)</span>
+                  <span class="kpi-val is-fit" id="fig-fit">0</span>
+                </button>
+                <button type="button" class="kpi-cell" data-kpi="closing">
+                  <span class="kpi-label">Closing in 30d</span>
+                  <span class="kpi-val is-warn" id="fig-closing">0</span>
+                </button>
+                <button type="button" class="kpi-cell" data-kpi="backlog">
+                  <span class="kpi-label">Queue Backlog</span>
+                  <span class="kpi-val" id="fig-backlog">0</span>
+                </button>
+              </div>
+
+              <div class="filter-bar">
+                <div class="filter-primary-row">
+                  <div class="search-field">
+                    <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                    <input id="f-q" type="search" placeholder="Filter by title, institution, field, or source…" aria-label="Filter opportunities">
+                    <kbd class="kbd-inline">/</kbd>
+                  </div>
+
+                  <div class="quick-chips" role="group" aria-label="Quick filters">
+                    <button type="button" class="chip" id="chip-fit" aria-pressed="false">Strong Fit</button>
+                    <button type="button" class="chip" id="chip-full" aria-pressed="false">Fully Funded</button>
+                    <button type="button" class="chip" id="chip-fresh" aria-pressed="false">Hide Expired</button>
+                  </div>
+
+                  <div class="filter-bar-end">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-more-filters" aria-expanded="false" aria-controls="filter-more">
+                      <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+                      <span id="more-filters-label">Filters</span>
+                    </button>
+                    <select id="f-sort" class="sort-select" aria-label="Sort order">
+                      <option value="deadline">Closing soonest</option>
+                      <option value="score">Highest fit</option>
+                      <option value="newest">Newest scraped</option>
+                    </select>
+                    <button type="button" class="btn-ghost" id="btn-reset-filters" hidden>Reset</button>
+                  </div>
+                </div>
+
+                <div class="filter-more" id="filter-more" hidden>
+                  <label class="filter-field">
+                    <span>Fit tier</span>
+                    <select id="f-tier" aria-label="Match tier">
+                      <option value="">All fits</option>
+                      <option value="fit">Strong fit (75+)</option>
+                      <option value="maybe">Second look (50–74)</option>
+                      <option value="no">Low fit (&lt;50)</option>
+                    </select>
+                  </label>
+                  <label class="filter-field">
+                    <span>Funding</span>
+                    <select id="f-funding" aria-label="Funding type">
+                      <option value="">Any funding</option>
+                      <option value="full">Fully funded</option>
+                      <option value="partial">Partial</option>
+                    </select>
+                  </label>
+                  <label class="filter-field">
+                    <span>Level</span>
+                    <select id="f-level" aria-label="Degree level">
+                      <option value="">Any level</option>
+                      <option value="masters">MSc / Master</option>
+                      <option value="phd">PhD / Doctoral</option>
+                      <option value="internship">Fellowship / Intern</option>
+                      <option value="school">School / Diploma</option>
+                    </select>
+                  </label>
+                  <label class="filter-field">
+                    <span>Status</span>
+                    <select id="f-status" aria-label="Application status">
+                      <option value="">All statuses</option>
+                      <option value="active">Active</option>
+                      <option value="applied">Applied</option>
+                      <option value="done">Done</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              <div class="telemetry-bar">
+                <span class="telemetry-count" id="opps-telemetry">Loading opportunities…</span>
+                <span class="telemetry-keys" aria-label="Keyboard shortcuts">
+                  <kbd class="kbd-inline">J</kbd>/<kbd class="kbd-inline">K</kbd> navigate ·
+                  <kbd class="kbd-inline">A</kbd> applied ·
+                  <kbd class="kbd-inline">D</kbd> done ·
+                  <kbd class="kbd-inline">O</kbd> open ·
+                  <kbd class="kbd-inline">?</kbd> keys
+                </span>
+              </div>
+
+              <div class="table-surface">
+                <div class="table-body-wrap">
+                  <table class="data-table opp-table" aria-label="Scholarship opportunities">
+                    <thead>
+                      <tr>
+                        <th class="col-match" aria-sort="none"><button type="button" class="th-sort" data-sort-col="score">Match<span class="sort-ind" aria-hidden="true"></span></button></th>
+                        <th class="col-title" aria-sort="none"><button type="button" class="th-sort" data-sort-col="title">Opportunity<span class="sort-ind" aria-hidden="true"></span></button></th>
+                        <th class="col-funding" aria-sort="none"><button type="button" class="th-sort" data-sort-col="funding">Funding<span class="sort-ind" aria-hidden="true"></span></button></th>
+                        <th class="col-deadline" aria-sort="ascending"><button type="button" class="th-sort is-active" data-sort-col="deadline">Deadline<span class="sort-ind" aria-hidden="true"></span></button></th>
+                      </tr>
+                    </thead>
+                    <tbody id="opps-body">
+                      <tr><td colspan="4" class="skel-cell"><div class="skeleton-line"></div><div class="skeleton-line short"></div></td></tr>
+                      <tr><td colspan="4" class="skel-cell"><div class="skeleton-line"></div><div class="skeleton-line short"></div></td></tr>
+                      <tr><td colspan="4" class="skel-cell"><div class="skeleton-line"></div><div class="skeleton-line short"></div></td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div class="pager-bar" id="opps-pager" hidden>
+                  <span class="mono muted" id="pager-info">Showing 1 to 50</span>
+                  <div class="pager-btns">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-page-prev">Previous</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btn-page-next">Next</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <aside class="inspector" id="inspector" aria-label="Opportunity dossier">
+              <div class="inspector-empty" id="detail-empty">
+                <svg class="ico-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>
+                <h2>Select an opportunity</h2>
+                <p>Click any row or press <kbd class="kbd-inline">J</kbd> / <kbd class="kbd-inline">K</kbd> to inspect match rationale, profile readiness, and action items.</p>
+              </div>
+
+              <div class="inspector-content" id="detail-body" hidden>
+                <div class="inspector-scroll">
+                  <div class="insp-top">
+                    <span class="score-badge" id="d-score">Unscored</span>
+                    <span class="due-badge" id="d-due-pill"></span>
+                  </div>
+
+                  <div class="insp-heading">
+                    <h2 id="d-title"></h2>
+                    <p class="insp-sub" id="d-inst"></p>
+                  </div>
+
+                  <dl class="spec-grid">
+                    <div class="spec-item"><dt>Funding</dt><dd id="d-funding">Unspecified</dd></div>
+                    <div class="spec-item"><dt>Level</dt><dd id="d-level">Unspecified</dd></div>
+                    <div class="spec-item"><dt>Closes</dt><dd class="mono" id="d-closes">Unspecified</dd></div>
+                    <div class="spec-item"><dt>Status</dt><dd id="d-status">Active</dd></div>
+                  </dl>
+
+                  <div class="readiness-strip" id="d-readiness-box">
+                    <div class="readiness-head">
+                      <span id="d-readiness-label">Profile Readiness</span>
+                      <span class="mono readiness-val" id="d-readiness-score">Pending</span>
+                    </div>
+                    <div class="progress-track"><div class="progress-fill" id="d-readiness-bar"></div></div>
+                    <div class="readiness-foot">
+                      <span id="d-readiness-note">Evaluating against active profile…</span>
+                      <button type="button" class="link-btn" id="d-open-checklist">Full checklist →</button>
+                    </div>
+                  </div>
+
+                  <div class="insp-section">
+                    <h3>AI Rationale</h3>
+                    <p class="prose" id="d-why"></p>
+                  </div>
+
+                  <div class="insp-section">
+                    <h3>To Prepare</h3>
+                    <ol class="prep-list" id="d-prep"></ol>
+                  </div>
+
+                  <div class="insp-meta-row">
+                    <span><strong>Fields:</strong> <span id="d-fields">Unspecified</span></span>
+                    <span><strong>Source:</strong> <span id="d-source">Unknown</span></span>
+                  </div>
+                </div>
+
+                <div class="insp-actions">
+                  <button type="button" class="btn btn-primary btn-full" id="d-open">
+                    Open Official Portal
+                    <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg>
+                  </button>
+                  <button type="button" class="btn btn-secondary" id="d-applied">Mark Applied</button>
+                  <button type="button" class="btn btn-secondary" id="d-done">Mark Done</button>
+                  <button type="button" class="btn btn-secondary" id="d-reeval">Re-evaluate</button>
+                  <button type="button" class="btn btn-secondary" id="d-review-sop">Review SOP</button>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <!-- VIEW 2: OVERVIEW -->
+        <section class="view" id="view-overview" aria-label="Operational overview">
+          <div class="view-pad">
+            <header class="page-head">
+              <div>
+                <h1 id="ov-title">Daily Briefing</h1>
+                <p class="page-sub" id="ov-sub">Loading tracker overview…</p>
+              </div>
+              <div class="page-head-actions">
+                <button type="button" class="btn btn-secondary" id="ov-btn-ics">Export Deadlines (.ics)</button>
+                <button type="button" class="btn btn-primary" id="ov-btn-opps">Open Triage Queue</button>
+              </div>
+            </header>
+
+            <div class="view-alert" id="err-overview" role="alert" hidden></div>
+
+            <div class="kpi-strip overview-kpis">
+              <div class="kpi-cell static">
+                <span class="kpi-label">Opportunities on File</span>
+                <span class="kpi-val" id="ov-total">0</span>
+              </div>
+              <div class="kpi-cell static">
+                <span class="kpi-label">Strong Fits (75+)</span>
+                <span class="kpi-val is-fit" id="ov-fit">0</span>
+              </div>
+              <div class="kpi-cell static">
+                <span class="kpi-label">Second Look (50–74)</span>
+                <span class="kpi-val is-warn" id="ov-maybe">0</span>
+              </div>
+              <div class="kpi-cell static">
+                <span class="kpi-label">Waiting in Queue</span>
+                <span class="kpi-val" id="ov-backlog">0</span>
+              </div>
+            </div>
+
+            <div class="two-col">
+              <div class="panel">
+                <div class="panel-head">
+                  <h2>Closing Within 30 Days</h2>
+                  <span class="mono muted" id="ov-closing-count">0 programs</span>
+                </div>
+                <div class="table-scroll">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Opportunity</th>
+                        <th>Closes</th>
+                        <th>Match</th>
+                        <th class="col-act">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody id="closing-body">
+                      <tr><td colspan="4" class="skel-cell"><div class="skeleton-line"></div></td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="panel-stack">
+                <div class="panel">
+                  <div class="panel-head">
+                    <h2>New This Week by Source</h2>
+                    <span class="panel-note">7-day window</span>
+                  </div>
+                  <div id="yield-list" class="bar-list">
+                    <div class="skeleton-line"></div>
+                  </div>
+                </div>
+
+                <div class="panel">
+                  <div class="panel-head">
+                    <h2>Pipeline &amp; Queue Health</h2>
+                    <span class="panel-note" id="ov-sweep-meta">Checking</span>
+                  </div>
+                  <dl class="kv-list" id="ov-queue-stats">
+                    <div class="kv-row"><dt>Last daily sweep</dt><dd class="mono" id="ov-last-sweep">Not recorded</dd></div>
+                    <div class="kv-row"><dt>Next scheduled sweep</dt><dd class="mono" id="ov-next-sweep">Not scheduled</dd></div>
+                    <div class="kv-row"><dt>Expired rows on file</dt><dd class="mono" id="ov-stale">0</dd></div>
+                    <div class="kv-row"><dt>Ingest queue (pending / leased / failed)</dt><dd class="mono" id="ov-q-breakdown">0 / 0 / 0</dd></div>
+                  </dl>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: SOURCES & LOGS -->
+        <section class="view" id="view-sources" aria-label="Sources and task runner">
+          <div class="sources-view-wrap">
+            <header class="page-head">
+              <div>
+                <h1>Sources &amp; Pipeline Tasks</h1>
+                <p class="page-sub" id="runs-sub">Configure parameters, launch crawlers, and watch live output.</p>
+              </div>
+              <div class="page-head-actions">
+                <button type="button" class="btn btn-secondary" id="btn-deep">Deep Evaluator</button>
+                <button type="button" class="btn btn-secondary" id="btn-backlog">Process Backlog</button>
+                <button type="button" class="btn btn-primary" id="btn-all">Run All Scrapers</button>
+              </div>
+            </header>
+
+            <div class="view-alert" id="err-sources" role="alert" hidden></div>
+
+            <div class="sources-split">
+              <div class="panel sources-ledger-panel">
+                <div class="sources-table-scroll">
+                  <table class="data-table sources-table">
+                    <thead>
+                      <tr>
+                        <th>Source / Task</th>
+                        <th>Method &amp; Arguments</th>
+                        <th>Last Run</th>
+                        <th>New</th>
+                        <th>State</th>
+                        <th class="col-act">Control</th>
+                      </tr>
+                    </thead>
+                    <tbody id="ledger-body">
+                      <tr><td colspan="6" class="skel-cell"><div class="skeleton-line"></div></td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="panel sources-log-panel">
+                <div class="panel-head">
+                  <h2>Live Output Stream</h2>
+                  <div class="log-controls">
+                    <select id="src-log-filter" aria-label="Filter log level">
+                      <option value="all">All lines</option>
+                      <option value="warn">Warnings &amp; errors</option>
+                      <option value="ok">Success only</option>
+                    </select>
+                    <button type="button" class="btn-ghost" id="btn-clear-logs">Clear</button>
+                  </div>
+                </div>
+                <div class="log-stream sources-log-stream" id="src-log-stream" role="log" aria-live="polite">
+                  <div class="empty-msg" id="src-log-empty">No task output yet. Start any source or pipeline action to stream logs here.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: ANALYTICS & SEMANTIC SEARCH -->
+        <section class="view" id="view-analytics" aria-label="Analytics marts and semantic search">
+          <div class="view-pad">
+            <header class="page-head">
+              <div>
+                <h1>Analytics &amp; Semantic Search</h1>
+                <p class="page-sub" id="an-sub">DuckDB marts over the local Parquet lake, local vector search, and read-only duplicate detection.</p>
+              </div>
+              <div class="page-head-actions">
+                <button type="button" class="btn btn-secondary" id="btn-rebuild-lake">Rebuild Parquet Lake</button>
+                <button type="button" class="btn btn-secondary" id="btn-rebuild-embed">Rebuild Vector Index</button>
+              </div>
+            </header>
+
+            <div class="view-alert" id="err-analytics" role="alert" hidden></div>
+
+            <div class="subtabs" role="tablist" aria-label="Analytics sections">
+              <button type="button" class="subtab active" role="tab" aria-selected="true" data-an-tab="marts">DuckDB Marts</button>
+              <button type="button" class="subtab" role="tab" aria-selected="false" data-an-tab="semantic">Semantic Search</button>
+              <button type="button" class="subtab" role="tab" aria-selected="false" data-an-tab="dups">Near-Duplicates (Read-Only)</button>
+            </div>
+
+            <div class="subpanel active" id="an-panel-marts">
+              <div class="empty-panel" id="an-not-ready" hidden>
+                <h2>Parquet lake not built yet</h2>
+                <p>Export the canonical SQLite store to local Parquet files to power source funnel, score distribution, deadline calendar, and duplicate rate marts.</p>
+                <button type="button" class="btn btn-primary" id="btn-build-lake-empty">Build Parquet Lake Now</button>
+              </div>
+
+              <div class="analytics-grid" id="an-marts-grid">
+                <div class="panel">
+                  <div class="panel-head"><h2>Score Distribution</h2><span class="panel-note">Bracket breakdown</span></div>
+                  <div id="mart-scores" class="bar-list"></div>
+                </div>
+
+                <div class="panel">
+                  <div class="panel-head"><h2>Deadline Calendar Urgency</h2><span class="panel-note">Active programs</span></div>
+                  <div id="mart-deadlines" class="deadline-buckets"></div>
+                </div>
+
+                <div class="panel span-2">
+                  <div class="panel-head"><h2>Source Yield &amp; Qualification Funnel</h2><span class="panel-note" id="an-lake-time">Parquet lake</span></div>
+                  <div class="table-scroll">
+                    <table class="data-table">
+                      <thead>
+                        <tr>
+                          <th>Source</th>
+                          <th>Total</th>
+                          <th>Active</th>
+                          <th>Qualified (70+)</th>
+                          <th>Avg Score</th>
+                          <th>Done / Applied</th>
+                        </tr>
+                      </thead>
+                      <tbody id="mart-funnel-body"></tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div class="panel span-2">
+                  <div class="panel-head"><h2>Observations, Suppression &amp; Queue Rate</h2><span class="panel-note">Provenance audit</span></div>
+                  <div class="table-scroll">
+                    <table class="data-table">
+                      <thead>
+                        <tr>
+                          <th>Source</th>
+                          <th>Opportunities</th>
+                          <th>Observations</th>
+                          <th>Suppressed</th>
+                          <th>Queue Done / Total</th>
+                          <th>Queue Failed</th>
+                        </tr>
+                      </thead>
+                      <tbody id="mart-dups-body"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="subpanel" id="an-panel-semantic" hidden>
+              <div class="panel">
+                <div class="panel-head">
+                  <h2>Local Vector Search</h2>
+                  <span class="panel-note" id="sem-manifest">Local TF-IDF n-gram embeddings</span>
+                </div>
+                <form class="inline-form" id="sem-form">
+                  <input id="sem-query" type="search" placeholder="e.g. fully funded theoretical physics graduate fellowship europe" aria-label="Semantic search query">
+                  <select id="sem-limit" aria-label="Result limit">
+                    <option value="10">Top 10</option>
+                    <option value="20">Top 20</option>
+                    <option value="35">Top 35</option>
+                  </select>
+                  <button type="submit" class="btn btn-primary" id="btn-sem-search">Search Index</button>
+                </form>
+                <div id="sem-results" class="sem-results">
+                  <p class="empty-msg">Enter a natural-language research area, country, or funding phrase to rank semantically similar opportunities.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="subpanel" id="an-panel-dups" hidden>
+              <div class="panel">
+                <div class="panel-head">
+                  <h2>Read-Only Near-Duplicate Inspection</h2>
+                  <span class="pill-info">Zero auto-merges · strictly read-only</span>
+                </div>
+                <div class="inline-form">
+                  <label class="range-label" for="dup-threshold">
+                    Cosine similarity >= <strong class="mono" id="dup-threshold-val">0.88</strong>
+                    <input id="dup-threshold" type="range" min="0.75" max="0.99" step="0.01" value="0.88">
+                  </label>
+                  <label class="check-label">
+                    <input id="dup-cross-only" type="checkbox">
+                    Cross-source pairs only
+                  </label>
+                  <button type="button" class="btn btn-primary" id="btn-scan-dups">Scan Pairs</button>
+                </div>
+                <div class="table-scroll">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Similarity</th>
+                        <th>Program A</th>
+                        <th>Program B</th>
+                      </tr>
+                    </thead>
+                    <tbody id="dup-pairs-body">
+                      <tr><td colspan="3" class="empty-msg">Click Scan Pairs to inspect near-duplicate candidates from the local embedding index.</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 5: SOP REVIEW & READINESS CHECKLISTS -->
+        <section class="view" id="view-assistant" aria-label="SOP review and readiness checklists">
+          <div class="view-pad">
+            <header class="page-head">
+              <div>
+                <h1>Application Assistant</h1>
+                <p class="page-sub" id="assist-sub">Tailored readiness checklists, rubric-verified SOP/paper review, and calendar export.</p>
+              </div>
+              <div class="page-head-actions">
+                <button type="button" class="btn btn-secondary" id="assist-btn-ics">Export Deadlines (.ics)</button>
+              </div>
+            </header>
+
+            <div class="view-alert" id="err-assistant" role="alert" hidden></div>
+
+            <div class="subtabs" role="tablist" aria-label="Assistant modules">
+              <button type="button" class="subtab active" role="tab" aria-selected="true" data-as-tab="checklist">Readiness Checklist</button>
+              <button type="button" class="subtab" role="tab" aria-selected="false" data-as-tab="sop">SOP &amp; Paper Review</button>
+            </div>
+
+            <div class="subpanel active" id="as-panel-checklist">
+              <div class="panel">
+                <div class="inline-form">
+                  <select id="chk-opp-select" class="grow" aria-label="Target opportunity for readiness checklist">
+                    <option value="">Select an opportunity…</option>
+                  </select>
+                  <button type="button" class="btn btn-primary" id="btn-run-checklist">Evaluate Readiness</button>
+                </div>
+              </div>
+
+              <div id="chk-output" class="checklist-result">
+                <div class="empty-panel">
+                  <h2>Evaluate application readiness</h2>
+                  <p>Pick any tracked opportunity above to compare extracted deadline, fee, funding, degree, test, and document requirements against your active profile.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="subpanel" id="as-panel-sop" hidden>
+              <div class="sop-grid">
+                <div class="panel sop-editor-panel">
+                  <div class="panel-head">
+                    <h2>Draft Document</h2>
+                    <div class="sop-tools">
+                      <button type="button" class="btn-ghost" id="btn-sop-sample">Load Sample SOP</button>
+                      <span class="mono muted" id="sop-char-count">0 / 48,000</span>
+                    </div>
+                  </div>
+                  <div class="sop-controls">
+                    <select id="sop-rubric-select" aria-label="Review rubric"></select>
+                    <select id="sop-opp-select" aria-label="Cross-check against opportunity">
+                      <option value="">No target opportunity (rubric only)</option>
+                    </select>
+                  </div>
+                  <textarea id="sop-text" class="sop-textarea" rows="14" placeholder="Paste your Statement of Purpose, motivation letter, or research paper draft here. Claims about funding, deadlines, degrees, and test waivers will be cross-checked verbatim against the selected opportunity."></textarea>
+                  <div class="sop-submit-row">
+                    <span class="muted small-note">Runs strictly offline with verified substring spans.</span>
+                    <button type="button" class="btn btn-primary" id="btn-run-sop">Run Rubric Review</button>
+                  </div>
+                </div>
+
+                <div class="panel sop-report-panel" id="sop-report">
+                  <div class="empty-panel compact">
+                    <h2>Evidence-backed review report</h2>
+                    <p>Run a review to see weighted rubric scores, verbatim verified quotes from your draft, and any factual contradictions against the chosen scholarship.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 6: TOOLS & SETTINGS -->
+        <section class="view" id="view-settings" aria-label="Tools and settings">
+          <div class="view-pad">
+            <header class="page-head">
+              <div>
+                <h1>Tools &amp; Settings</h1>
+                <p class="page-sub">Manual evaluation utilities, tracker maintenance, API key health, and daily automation.</p>
+              </div>
+            </header>
+
+            <div class="view-alert" id="err-settings" role="alert" hidden></div>
+
+            <div class="settings-grid">
+              <div class="panel">
+                <h2>Evaluate a Single Link</h2>
+                <p class="panel-desc">Paste any scholarship or fellowship page URL to run immediate AI scoring and replace any existing duplicate row.</p>
+                <form class="inline-form" id="form-eval-url">
+                  <input id="tool-url" type="url" placeholder="https://…" aria-label="Scholarship URL">
+                  <button type="submit" class="btn btn-primary" id="tool-eval">Evaluate</button>
+                </form>
+              </div>
+
+              <div class="panel">
+                <h2>Harvest a Seed / Roundup Page</h2>
+                <p class="panel-desc">Spider all scholarship links on a roundup or aggregator article and enqueue them for evaluation.</p>
+                <form class="inline-form" id="form-seed-url">
+                  <input id="tool-seed-url" type="url" placeholder="https://…" aria-label="Seed or roundup URL">
+                  <button type="submit" class="btn btn-primary" id="tool-seed-btn">Harvest</button>
+                </form>
+              </div>
+
+              <div class="panel">
+                <h2>Tracker Maintenance &amp; Export</h2>
+                <p class="panel-desc">Purge expired deadlines, archive Done/Applied entries to Archive_Done_Applied, drop low-fit rows, or open the synchronized Excel file.</p>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-secondary" id="tool-clean">Clean Tracker Now</button>
+                  <button type="button" class="btn btn-secondary" id="tool-open">Open in Excel</button>
+                  <button type="button" class="btn btn-secondary" id="tool-login">Sign-in Browser</button>
+                  <button type="button" class="btn btn-secondary" id="tool-ics">Export Deadlines (.ics)</button>
+                </div>
+                <p class="mono result-note" id="tool-clean-result"></p>
+              </div>
+
+              <div class="panel">
+                <h2>Windows Daily Sweep Schedule</h2>
+                <p class="panel-desc">Manage the Windows Task Scheduler entry for automated daily scraping, evaluation, and cleaning via RunDaily.bat.</p>
+                <div class="inline-form">
+                  <select id="daily-state" aria-label="Daily sweep state">
+                    <option value="on">Enabled</option>
+                    <option value="off">Disabled</option>
+                  </select>
+                  <input id="daily-time" type="time" value="07:00" aria-label="Daily sweep time">
+                  <button type="button" class="btn btn-primary" id="btn-daily-save">Save</button>
+                  <button type="button" class="btn btn-secondary" id="btn-daily">Run Now</button>
+                </div>
+                <p class="muted small-note" id="daily-note">Loading schedule…</p>
+              </div>
+
+              <div class="panel span-2">
+                <div class="panel-head">
+                  <h2>Model API Keys</h2>
+                  <div class="btn-row">
+                    <span class="panel-note" id="keys-checked">Loaded from .env · full keys never displayed</span>
+                    <button type="button" class="btn btn-secondary" id="btn-check-keys">Probe Key Health</button>
+                  </div>
+                </div>
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Masked Key</th>
+                      <th>Provider</th>
+                      <th>Health State</th>
+                    </tr>
+                  </thead>
+                  <tbody id="keys-body">
+                    <tr><td colspan="3" class="empty-msg">Loading keys…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
-    </div>
-    <div class="tool">
-      <h3>Open in Excel</h3>
-      <p>scholarships_tracker.xlsx, as it is right now.</p>
-      <button class="btn line" id="tool-open">Open file</button>
+
+      <!-- DOCKABLE LIVE ACTIVITY & LOG DRAWER -->
+      <section class="log-drawer" id="log-drawer" aria-label="Live activity and log drawer" hidden>
+        <div class="drawer-head">
+          <div class="drawer-title">
+            <span class="status-dot idle" id="drawer-dot" aria-hidden="true"></span>
+            <strong>Live Activity &amp; Task Logs</strong>
+            <span class="mono muted" id="drawer-running-summary">Idle</span>
+          </div>
+          <div class="drawer-controls">
+            <div id="drawer-running-pills" class="running-pills"></div>
+            <button type="button" class="btn-ghost" id="btn-drawer-sources">Open Sources</button>
+            <button type="button" class="icon-btn" id="btn-drawer-close" aria-label="Collapse log drawer">
+              <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="log-stream drawer-stream" id="drawer-log-stream" role="log" aria-live="polite">
+          <div class="empty-msg" id="drawer-log-empty">No task logs yet. Start a scraper or evaluator to watch live progress.</div>
+        </div>
+      </section>
     </div>
   </div>
-</section>
 
-<section class="view" id="settings">
-  <header class="page"><div><div class="kicker">Read from .env · keys never shown</div><h1>Settings</h1></div></header>
-  <p class="errline" id="err-settings" hidden></p>
-  <div class="narrow">
-    <div class="section">
-      <h2>Model keys</h2>
-      <table>
-        <thead><tr><th>Key</th><th>Provider</th><th>State</th></tr></thead>
-        <tbody id="keys-body"><tr><td colspan="3" class="empty">Loading…</td></tr></tbody>
-      </table>
-      <div class="filters">
-        <button class="btn line" id="btn-check-keys">Check keys</button>
-        <span class="empty" id="keys-checked">Not checked yet. Checking sends one list-models request per key.</span>
+  <!-- COMMAND PALETTE & QUICK JUMP DIALOG -->
+  <dialog class="cmd-dialog" id="cmd-dialog" aria-label="Command palette">
+    <div class="cmd-box">
+      <div class="cmd-input-row">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="cmd-input" type="search" placeholder="Type a command, workspace, or opportunity title…" autocomplete="off" aria-label="Command palette search">
+        <kbd class="kbd">Esc</kbd>
       </div>
+      <div class="cmd-list" id="cmd-list" role="listbox"></div>
     </div>
-    <div class="section">
-      <h2>Daily sweep</h2>
-      <div class="filters">
-        <select id="daily-state" aria-label="Daily sweep"><option value="on">On</option><option value="off">Off</option></select>
-        <input id="daily-time" type="time" value="07:00" aria-label="Daily sweep time">
-        <button class="btn line" id="btn-daily-save">Save schedule</button>
-        <button class="btn line" id="btn-daily">Run now</button>
-      </div>
-      <p class="empty" id="daily-note"></p>
-    </div>
-  </div>
-</section>
-</main>
+  </dialog>
 
-<script src="http-bridge.js"></script>
-<script src="app.js"></script>
+  <!-- QUICK URL EVALUATOR DIALOG -->
+  <dialog class="modal-dialog" id="eval-dialog" aria-label="Evaluate a scholarship link">
+    <form class="modal-box" id="eval-modal-form" method="dialog">
+      <div class="modal-head">
+        <h2>Evaluate a Scholarship URL</h2>
+        <button type="button" class="icon-btn" id="eval-modal-close" aria-label="Close dialog">
+          <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <p class="modal-desc">Paste an official scholarship, fellowship, or university program URL. The AI evaluator scores it against your profile and adds or updates its tracker record.</p>
+      <input id="eval-modal-url" type="url" placeholder="https://university.edu/fellowship" required aria-label="Scholarship URL">
+      <p class="modal-err" id="eval-modal-err" hidden></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="eval-modal-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="eval-modal-submit">Start Evaluation</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- KEYBOARD SHORTCUTS DIALOG -->
+  <dialog class="modal-dialog" id="keys-dialog" aria-label="Keyboard shortcuts">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h2>Keyboard Shortcuts</h2>
+        <button type="button" class="icon-btn" id="keys-modal-close" aria-label="Close shortcuts">
+          <svg class="ico-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <dl class="shortcuts-grid">
+        <div class="sc-row"><dt><kbd class="kbd">Ctrl</kbd> + <kbd class="kbd">K</kbd></dt><dd>Open command palette &amp; quick jump</dd></div>
+        <div class="sc-row"><dt><kbd class="kbd">/</kbd></dt><dd>Focus Opportunities search box</dd></div>
+        <div class="sc-row"><dt><kbd class="kbd">J</kbd> / <kbd class="kbd">K</kbd></dt><dd>Move down / up through opportunities</dd></div>
+        <div class="sc-row"><dt><kbd class="kbd">A</kbd></dt><dd>Mark selected opportunity Applied</dd></div>
+        <div class="sc-row"><dt><kbd class="kbd">D</kbd></dt><dd>Mark selected opportunity Done</dd></div>
+        <div class="sc-row"><dt><kbd class="kbd">O</kbd></dt><dd>Open official application portal</dd></div>
+        <div class="sc-row"><dt><kbd class="kbd">R</kbd></dt><dd>Re-evaluate selected opportunity URL</dd></div>
+        <div class="sc-row"><dt><kbd class="kbd">L</kbd></dt><dd>Toggle dockable live log drawer</dd></div>
+        <div class="sc-row"><dt><kbd class="kbd">?</kbd></dt><dd>Open or close this shortcuts reference</dd></div>
+      </dl>
+    </div>
+  </dialog>
+
+  <!-- TOAST REGION -->
+  <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="http-bridge.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>

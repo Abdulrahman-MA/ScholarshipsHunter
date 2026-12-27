@@ -40,6 +40,15 @@ Active and archived opportunities are backed canonically by SQLite WAL (`data/pr
 | `clean_tracker_now` | `remove_stale=True, archive_done=True, remove_red=True` | `{ok:true, initial, kept, removed_stale, archived_done, removed_red, removed_deleted, deduped}`. Runs `clean_tracker` immediately, moves `Done`/`Applied` rows to `Archive_Done_Applied`, deletes expired/low-fit/deleted rows, suppresses removed keys in SQLite, and invalidates the tracker cache. |
 | `open_link` | `url` | `{ok:true}` or `{error}`. Restricts `url` to `http` or `https` schemes with a non-empty host (`ValueError` otherwise). |
 | `open_tracker` | *(none)* | `{ok:true}` or `{error}`. Opens `scholarships_tracker.xlsx` via `os.startfile` on Windows or `webbrowser.open` elsewhere (`FileNotFoundError` if missing). |
+| `get_analytics` | *(none)* | `{ready, lake_built_at, funnel, scores, deadlines, dups}`. Queries DuckDB analytical marts over `data/lake/*.parquet`; returns `ready: false` when the lake has not been built yet. |
+| `rebuild_analytics_lake` | *(none)* | `{ok:true, counts}` exporting canonical SQLite tables atomically to `data/lake/*.parquet`. |
+| `semantic_search` | `query, top_k=12, item_types=None` | `{ready, query, results, manifest}`. Runs local DuckDB cosine similarity over `data/lake/embeddings.parquet` and enriches opportunity hits with live tracker metadata. |
+| `get_near_duplicates` | `threshold=0.88, max_pairs=50, cross_source_only=False` | `{ready, pairs, threshold, cross_source_only, manifest}`. Read-only DuckDB near-duplicate scan (never auto-merges). |
+| `rebuild_embeddings` | *(none)* | `{ok:true, manifest}` rebuilding `data/lake/embeddings.parquet` via the deterministic local embedder. |
+| `get_profiles` | *(none)* | `{profiles, rubrics}`. Returns validated applicant profiles from `config/profiles/` and SQLite (strictly credential-free) plus available YAML review rubrics. |
+| `get_checklist` | `canonical_key="", profile_id="physics_msc_template"` | Serialized `ApplicationChecklist` (`readiness_score`, `eligible`, `requirements`, `items`, `gaps`, `next_steps`). Validates `profile_id` as a safe identifier. |
+| `review_document_text` | `document_text, canonical_key="", rubric="sop_review"` | Serialized `ReviewReport` (`overall_score`, `criteria_results` with verified `evidence_spans`, `unsupported_claims`, `summary`, `opportunity_title`). Rejects empty or oversized text (`> 48,000` chars) and path traversal rubric keys. |
+| `export_deadlines_ics` | `limit=25, reminder_days=None, filename="deadlines.ics"` | `{ok:true, events_written, skipped, output_path, ics_text}`. Exports open dated deadlines as RFC 5545 `.ics` strictly inside `data/reports/`. |
 
 ## Browser preview (real data)
 `python -m src.desktop --serve [--port 8765] [--no-browser]` serves `src/desktop/ui/` on `127.0.0.1` and exposes all public `Api` methods as `POST /api/<method>` with body `{"args":[...]}`. `src/desktop/ui/http-bridge.js` routes `window.pywebview.api` calls over `fetch('/api/...')` only when the page URL carries the per-launch `#token=...` printed at startup; inside pywebview it does nothing. There is no fake-data mode.
